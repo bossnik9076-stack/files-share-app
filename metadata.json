@@ -1,0 +1,6 @@
+{
+  "name": "SyncVault",
+  "description": "Secure cross-device file vault to access your phone and PC documents anywhere with Google Sign-In and two-step verification.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

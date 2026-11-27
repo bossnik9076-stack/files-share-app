@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">SyncVault</string>
+    <string name="tagline">Phone &amp; PC Secure Cloud Vault</string>
+    <string name="auth_title">Access Your PC &amp; Phone Files Anywhere</string>
+    <string name="auth_subtitle">Protected by your Google Account and mandatory Two-Step Verification on every access.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign Out</string>
+    <string name="nav_vault">Vault</string>
+    <string name="nav_devices">PC Bridge</string>
+    <string name="nav_security">Security</string>
+    <string name="lock_now">Lock Vault</string>
+    <string name="empty_vault_title">Your Cloud Vault is Ready</string>
+    <string name="empty_vault_subtitle">Upload admit cards, PDFs, photos, or notes from your Phone or PC so you never leave important documents behind.</string>
+    <string name="upload_file">Upload File / PDF</string>
+    <string name="upload_photo">Upload Photo</string>
+    <string name="new_note">New Secure Note</string>
+    <string name="setup_2sv_title">Set Up Two-Step Verification</string>
+    <string name="verify_2sv_title">Two-Step Verification Required</string>
+    <string name="cd_vault_hero">Encrypted phone to PC document bridge illustration</string>
+    <string name="cd_empty_vault">Empty secure cloud vault folder illustration</string>
+    <string name="cd_lock_vault">Lock vault immediately</string>
+    <string name="cd_upload_fab">Add file or note to vault</string>
+    <string name="cd_back">Navigate back</string>
+</resources>

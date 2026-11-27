@@ -1,0 +1,235 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL PRIMITIVE HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- VALIDATION BLUEPRINTS ---
+    function isValidSecurityConfig(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.pinHash is string && data.pinHash.size() == 64 && data.pinHash.matches('^[a-fA-F0-9]+$') &&
+             data.pinSalt is string && data.pinSalt.size() == 32 && data.pinSalt.matches('^[a-fA-F0-9]+$') &&
+             data.totpEnabled is bool &&
+             (!('totpSecret' in data) || data.totpSecret == null || (data.totpSecret is string && data.totpSecret.size() <= 64)) &&
+             data.requireEveryOpen is bool &&
+             data.requireOnSensitiveFile is bool &&
+             data.failedAttempts is int && data.failedAttempts >= 0 && data.failedAttempts <= 100 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isDriveFile(data) {
+      return ('storageProvider' in data) && data.storageProvider == 'GOOGLE_DRIVE';
+    }
+
+    function isValidVaultFile(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+             data.folder is string && data.folder.size() >= 1 && data.folder.size() <= 60 &&
+             data.category in ['PDF', 'IMAGE', 'DOCUMENT', 'NOTE', 'OTHER'] &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 120 &&
+             (!('storageProvider' in data) || data.storageProvider in ['FIRESTORE', 'GOOGLE_DRIVE']) &&
+             data.sizeBytes is int && data.sizeBytes >= 0 &&
+             (isDriveFile(data) ? data.sizeBytes <= 104857600 : data.sizeBytes <= 550000) &&
+             (!isDriveFile(data) || ('driveFileId' in data && data.driveFileId is string && data.driveFileId.size() >= 1 && data.driveFileId.size() <= 128 && data.driveFileId.matches('^[a-zA-Z0-9_\\-]+$'))) &&
+             (!('driveFileId' in data) || data.driveFileId == null || (data.driveFileId is string && data.driveFileId.size() >= 1 && data.driveFileId.size() <= 128 && data.driveFileId.matches('^[a-zA-Z0-9_\\-]+$'))) &&
+             (!('driveWebViewLink' in data) || data.driveWebViewLink == null || (data.driveWebViewLink is string && data.driveWebViewLink.size() <= 500 && data.driveWebViewLink.matches('^https://.*'))) &&
+             (!('contentBase64' in data) || data.contentBase64 == null || (data.contentBase64 is string && data.contentBase64.size() <= 750000)) &&
+             (!('noteText' in data) || data.noteText == null || (data.noteText is string && data.noteText.size() <= 100000)) &&
+             data.sourceDeviceId is string && data.sourceDeviceId.size() >= 1 && data.sourceDeviceId.size() <= 128 &&
+             data.sourceDeviceName is string && data.sourceDeviceName.size() >= 1 && data.sourceDeviceName.size() <= 80 &&
+             data.sourcePlatform in ['PHONE', 'PC', 'WEB'] &&
+             data.pinned is bool &&
+             data.sensitive is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidLinkedDevice(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.platform in ['PHONE', 'WINDOWS', 'MAC', 'LINUX', 'WEB'] &&
+             data.status in ['ACTIVE', 'PENDING_PAIR', 'AWAITING_APPROVAL', 'REVOKED'] &&
+             (!('pairingCode' in data) || data.pairingCode == null || (data.pairingCode is string && data.pairingCode.size() <= 12)) &&
+             data.trusted is bool &&
+             data.lastSeenAt is timestamp && data.lastSeenAt <= request.time &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAuditLog(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.eventType in [
+               'SIGN_IN',
+               'VERIFY_SUCCESS',
+               'VERIFY_FAILED',
+               'FILE_UPLOAD',
+               'FILE_ACCESS',
+               'FILE_DELETE',
+               'DEVICE_LINKED',
+               'DEVICE_REVOKED',
+               'SECURITY_UPDATE'
+             ] &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 200 &&
+             data.deviceName is string && data.deviceName.size() >= 1 && data.deviceName.size() <= 80 &&
+             data.severity in ['INFO', 'SUCCESS', 'WARNING'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // --- USER-SCOPED COLLECTIONS ---
+    match /users/{userId} {
+      // Security configuration singleton (/users/{userId}/security/config)
+      match /security/{docId} {
+        allow get: if isOwner(userId) && docId == 'config';
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         docId == 'config' &&
+                         incoming().keys().hasAll([
+                           'userId', 'pinHash', 'pinSalt', 'totpEnabled',
+                           'requireEveryOpen', 'requireOnSensitiveFile',
+                           'failedAttempts', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'pinHash', 'pinSalt', 'totpEnabled', 'totpSecret',
+                           'requireEveryOpen', 'requireOnSensitiveFile',
+                           'failedAttempts', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSecurityConfig(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         docId == 'config' &&
+                         isValidSecurityConfig(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Update security policies / PIN / TOTP
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'pinHash', 'pinSalt', 'totpEnabled', 'totpSecret',
+                             'requireEveryOpen', 'requireOnSensitiveFile',
+                             'failedAttempts', 'updatedAt'
+                           ]) ||
+                           // Action: Record failed or reset verification attempts
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'failedAttempts', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && docId == 'config';
+      }
+
+      // Cross-device synced files (/users/{userId}/files/{fileId})
+      match /files/{fileId} {
+        allow get: if isOwner(userId) && isValidId(fileId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(fileId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'folder', 'category', 'mimeType', 'sizeBytes',
+                           'sourceDeviceId', 'sourceDeviceName', 'sourcePlatform',
+                           'pinned', 'sensitive', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'folder', 'category', 'mimeType', 'sizeBytes',
+                           'storageProvider', 'driveFileId', 'driveWebViewLink',
+                           'contentBase64', 'noteText',
+                           'sourceDeviceId', 'sourceDeviceName', 'sourcePlatform',
+                           'pinned', 'sensitive', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidVaultFile(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(fileId) &&
+                         isValidVaultFile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (
+                           // Action: Edit metadata, flags, or note text
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'folder', 'pinned', 'sensitive', 'noteText', 'sizeBytes', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(fileId);
+      }
+
+      // Linked phones & PCs (/users/{userId}/devices/{deviceId})
+      match /devices/{deviceId} {
+        allow get: if isOwner(userId) && isValidId(deviceId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'platform', 'status', 'trusted',
+                           'lastSeenAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'platform', 'status', 'pairingCode', 'trusted',
+                           'lastSeenAt', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidLinkedDevice(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidLinkedDevice(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().status != 'REVOKED' &&
+                         (
+                           // Action: Update heartbeat / name / trust / pairing state
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'name', 'status', 'pairingCode', 'trusted', 'lastSeenAt', 'updatedAt'
+                           ])
+                         );
+
+        allow delete: if isOwner(userId) && isValidId(deviceId);
+      }
+
+      // Append-only security audit logs (/users/{userId}/auditLogs/{logId})
+      match /auditLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(logId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'eventType', 'summary', 'deviceName', 'severity', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'eventType', 'summary', 'deviceName', 'severity', 'createdAt'
+                         ]) &&
+                         isValidAuditLog(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+    }
+  }
+}

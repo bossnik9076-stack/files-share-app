@@ -1,0 +1,291 @@
+{
+  "entities": {
+    "SecurityConfig": {
+      "title": "SecurityConfig",
+      "description": "Per-user Two-Step Verification (2SV) configuration including salted PIN hash, TOTP secret, and access lock policies.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase Auth UID matching the path owner."
+        },
+        "pinHash": {
+          "type": "string",
+          "description": "Hex-encoded PBKDF2-HMAC-SHA256 hash of the user's 6-digit security PIN."
+        },
+        "pinSalt": {
+          "type": "string",
+          "description": "Hex-encoded random 16-byte salt used to derive pinHash."
+        },
+        "totpEnabled": {
+          "type": "boolean",
+          "description": "Whether RFC 6238 6-digit TOTP authenticator verification is enabled."
+        },
+        "totpSecret": {
+          "type": "string",
+          "description": "Optional Base32 secret for TOTP code verification."
+        },
+        "requireEveryOpen": {
+          "type": "boolean",
+          "description": "Whether 2-Step Verification is required every time the vault opens or resumes."
+        },
+        "requireOnSensitiveFile": {
+          "type": "boolean",
+          "description": "Whether a fresh 2-Step Verification challenge is required before viewing or exporting sensitive files."
+        },
+        "failedAttempts": {
+          "type": "integer",
+          "description": "Count of consecutive failed 2SV attempts for lockout protection."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on every update."
+        }
+      },
+      "required": [
+        "userId",
+        "pinHash",
+        "pinSalt",
+        "totpEnabled",
+        "requireEveryOpen",
+        "requireOnSensitiveFile",
+        "failedAttempts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VaultFile": {
+      "title": "VaultFile",
+      "description": "A cross-device synced file, document, photo, or note stored in the user's private cloud vault.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display filename (1-160 characters)."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Logical folder name such as SSC GD Docs, ID Cards, PC Sync, or Personal."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["PDF", "IMAGE", "DOCUMENT", "NOTE", "OTHER"],
+          "description": "File category for filtering and iconography."
+        },
+        "mimeType": {
+          "type": "string",
+          "description": "MIME type of the file."
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "description": "Original byte size of the stored payload (0 to 104857600 bytes for Google Drive files, or 0 to 550000 bytes for inline Firestore files)."
+        },
+        "storageProvider": {
+          "type": "string",
+          "enum": ["FIRESTORE", "GOOGLE_DRIVE"],
+          "description": "Optional storage backend indicator. GOOGLE_DRIVE stores binary bytes in the user's private Google Drive SyncVault folder."
+        },
+        "driveFileId": {
+          "type": "string",
+          "description": "Optional Google Drive file ID inside the user's private SyncVault Drive folder."
+        },
+        "driveWebViewLink": {
+          "type": "string",
+          "description": "Optional HTTPS Google Drive web view link for the uploaded file."
+        },
+        "contentBase64": {
+          "type": "string",
+          "description": "Optional Base64-encoded binary content for inline Firestore fallback files."
+        },
+        "noteText": {
+          "type": "string",
+          "description": "Optional plain UTF-8 text content for notes or text documents."
+        },
+        "sourceDeviceId": {
+          "type": "string",
+          "description": "Identifier of the phone or PC that uploaded this file."
+        },
+        "sourceDeviceName": {
+          "type": "string",
+          "description": "Friendly name of the source device."
+        },
+        "sourcePlatform": {
+          "type": "string",
+          "enum": ["PHONE", "PC", "WEB"],
+          "description": "Platform type of the uploading device."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the document is pinned for quick access."
+        },
+        "sensitive": {
+          "type": "boolean",
+          "description": "Whether the file requires fresh 2-Step Verification on every open or export."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "folder",
+        "category",
+        "mimeType",
+        "sizeBytes",
+        "sourceDeviceId",
+        "sourceDeviceName",
+        "sourcePlatform",
+        "pinned",
+        "sensitive",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LinkedDevice": {
+      "title": "LinkedDevice",
+      "description": "A phone, laptop, or desktop PC linked to the user's SyncVault account.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Human-friendly device name (e.g., Pixel 8, Home Windows PC)."
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["PHONE", "WINDOWS", "MAC", "LINUX", "WEB"],
+          "description": "Device platform."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "PENDING_PAIR", "AWAITING_APPROVAL", "REVOKED"],
+          "description": "Current trust/connection status of the device."
+        },
+        "pairingCode": {
+          "type": "string",
+          "description": "Optional 6-digit pairing verification code for linking a PC."
+        },
+        "trusted": {
+          "type": "boolean",
+          "description": "Whether the device is currently trusted."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last activity via FieldValue.serverTimestamp()."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "platform",
+        "status",
+        "trusted",
+        "lastSeenAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only security and file access audit log entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "eventType": {
+          "type": "string",
+          "enum": [
+            "SIGN_IN",
+            "VERIFY_SUCCESS",
+            "VERIFY_FAILED",
+            "FILE_UPLOAD",
+            "FILE_ACCESS",
+            "FILE_DELETE",
+            "DEVICE_LINKED",
+            "DEVICE_REVOKED",
+            "SECURITY_UPDATE"
+          ],
+          "description": "Categorized security event type."
+        },
+        "summary": {
+          "type": "string",
+          "description": "Plain-language summary of the event."
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Device where the event occurred."
+        },
+        "severity": {
+          "type": "string",
+          "enum": ["INFO", "SUCCESS", "WARNING"],
+          "description": "Severity level of the event."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "eventType",
+        "summary",
+        "deviceName",
+        "severity",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/security/{docId}": {
+      "schema": { "$ref": "#/entities/SecurityConfig" },
+      "description": "User's private Two-Step Verification configuration (docId = 'config')."
+    },
+    "/users/{userId}/files/{fileId}": {
+      "schema": { "$ref": "#/entities/VaultFile" },
+      "description": "User's private cross-device synced files, documents, images, and notes."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/LinkedDevice" },
+      "description": "User's linked phones and PCs with pairing codes and trust status."
+    },
+    "/users/{userId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only security audit trail of sign-ins, 2SV verifications, and file accesses."
+    }
+  }
+}

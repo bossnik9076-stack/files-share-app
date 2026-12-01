@@ -453,10 +453,44 @@
           await signInWithDriveScope();
         } catch (e) {
           if (e && e.code === "auth/unauthorized-domain") {
-            showError(
-              "One-time setup needed: Add '" + window.location.hostname +
-              "' in Firebase Console -> Authentication -> Settings -> Authorized domains, then refresh this page."
-            );
+            const host = window.location.hostname;
+            const proj = encodeURIComponent(String(link.cfg.projectId));
+            const settingsUrl = "https://console.firebase.google.com/project/" + proj + "/authentication/settings";
+            errorBox.replaceChildren();
+
+            const msgEl = document.createElement("div");
+            msgEl.textContent = "One-time setup (10 seconds): Add '" + host + "' under Authorized domains in Firebase, then refresh this page.";
+            errorBox.appendChild(msgEl);
+
+            const actions = document.createElement("div");
+            actions.className = "row";
+            actions.style.marginTop = "10px";
+
+            const copyBtn = document.createElement("button");
+            copyBtn.type = "button";
+            copyBtn.className = "sec";
+            copyBtn.textContent = "Copy Domain (" + host + ")";
+            copyBtn.onclick = async () => {
+              try {
+                await navigator.clipboard.writeText(host);
+                copyBtn.textContent = "Copied!";
+              } catch (_err) {
+                copyBtn.textContent = host;
+              }
+            };
+
+            const openLink = document.createElement("a");
+            openLink.href = settingsUrl;
+            openLink.target = "_blank";
+            openLink.rel = "noopener noreferrer";
+            openLink.textContent = "Open Firebase Authorized Domains ->";
+            openLink.style.color = "#14E0C8";
+            openLink.style.fontWeight = "700";
+
+            actions.appendChild(copyBtn);
+            actions.appendChild(openLink);
+            errorBox.appendChild(actions);
+            errorBox.classList.remove("hidden");
           } else {
             showError("Google Sign-In failed: " + (e && e.message ? e.message : String(e)));
           }

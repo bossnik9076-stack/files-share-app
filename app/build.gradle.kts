@@ -24,7 +24,7 @@ android {
     val pcPortalBaseUrl = (project.findProperty("PC_PORTAL_BASE_URL") as? String)
       ?.trim()
       ?.takeIf { it.startsWith("https://") && !it.contains("\"") }
-      ?: ""
+      ?: "https://bossnik9076-stack.github.io/files-share-app/"
     buildConfigField("String", "PC_PORTAL_BASE_URL", "\"$pcPortalBaseUrl\"")
   }
 

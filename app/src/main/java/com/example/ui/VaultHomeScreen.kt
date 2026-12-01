@@ -534,39 +534,19 @@ fun VaultHomeScreen(
                                 onApproveDevice = viewModel::approveDevice,
                                 onRevokeDevice = viewModel::revokeDevice,
                                 onDeleteDevice = viewModel::deleteDeviceRecord,
-                                onExportPcPortal = {
-                                    scope.launch {
-                                        FileBridgeUtils.exportPcCompanionHtml(context)
-                                            .onSuccess { htmlFile ->
-                                                val shareIntent = FileBridgeUtils.createShareIntent(
-                                                    context = context,
-                                                    exportedFile = htmlFile,
-                                                    mimeType = "text/html",
-                                                    title = "SyncVault_PC_Portal.html"
-                                                )
-                                                context.startActivity(shareIntent)
-                                            }
-                                            .onFailure { err ->
-                                                viewModel.showMessage(
-                                                    err.localizedMessage ?: "Failed to generate PC Portal."
-                                                )
-                                            }
-                                    }
-                                },
                                 onShareConnectUrl = { pcName, connectUrl, pairingCode ->
                                     val shareText = buildString {
-                                        appendLine("SyncVault PC Connect for $pcName")
-                                        appendLine("1. Put SyncVault_PC_Portal.html in a folder on your PC and run: python -m http.server 8080")
-                                        appendLine("2. Open this Connect URL in Chrome/Edge:")
+                                        appendLine("SyncVault Direct Chrome Login ($pcName)")
+                                        appendLine("Open this link directly in Google Chrome on your PC:")
                                         appendLine(connectUrl)
-                                        appendLine("3. Sign in with the same Google Account (${userEmail.ifBlank { "your account" }}) and confirm code: $pairingCode")
+                                        appendLine("Sign in with ${userEmail.ifBlank { "your same Google Account" }} • Code: $pairingCode")
                                     }
                                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                                         type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "SyncVault PC Connect Link")
+                                        putExtra(Intent.EXTRA_SUBJECT, "SyncVault Chrome Login Link")
                                         putExtra(Intent.EXTRA_TEXT, shareText)
                                     }
-                                    context.startActivity(Intent.createChooser(sendIntent, "Send PC Connect Link"))
+                                    context.startActivity(Intent.createChooser(sendIntent, "Send Chrome Login Link"))
                                 },
                                 onCopyFeedback = viewModel::showMessage
                             )

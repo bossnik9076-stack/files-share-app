@@ -20,6 +20,12 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val pcPortalBaseUrl = (project.findProperty("PC_PORTAL_BASE_URL") as? String)
+      ?.trim()
+      ?.takeIf { it.startsWith("https://") && !it.contains("\"") }
+      ?: ""
+    buildConfigField("String", "PC_PORTAL_BASE_URL", "\"$pcPortalBaseUrl\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

@@ -65,7 +65,9 @@ jobs:
           cache-provider: basic
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: |
+          PORTAL_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+          gradle :app:assembleDebug --no-daemon -PPC_PORTAL_BASE_URL="${PORTAL_URL}"
 
       - name: Rename APK for easy download
         run: |

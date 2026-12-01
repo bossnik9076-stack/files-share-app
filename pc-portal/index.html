@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SyncVault PC Bridge — Direct Chrome Login</title>
+  <style>
+    :root {
+      --bg: #070D19;
+      --card: #0E1729;
+      --surface: #162238;
+      --border: #283A57;
+      --primary: #14E0C8;
+      --primary-text: #002420;
+      --text: #F0F6FC;
+      --muted: #94A8C3;
+      --warn-bg: #3E2908;
+      --warn-fg: #F5A623;
+      --err-bg: #4B1420;
+      --err-fg: #FF6B7A;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: radial-gradient(circle at 85% 10%, rgba(20,224,200,0.12), transparent 45%), var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 28px 18px 56px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    h1 { margin: 0; color: var(--primary); font-size: 24px; letter-spacing: -0.3px; }
+    h3 { margin: 0 0 8px; font-size: 17px; }
+    p { color: var(--muted); line-height: 1.55; margin: 8px 0; }
+    button {
+      background: var(--primary);
+      color: var(--primary-text);
+      border: 0;
+      border-radius: 11px;
+      padding: 11px 16px;
+      font-weight: 700;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.sec {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    input, select {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 11px 13px;
+      width: 100%;
+      margin-bottom: 10px;
+      font-size: 14px;
+    }
+    .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .badge {
+      display: inline-block;
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: #093B3B;
+      color: var(--primary);
+    }
+    .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
+    .badge.err { background: var(--err-bg); color: var(--err-fg); }
+    .file-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 13px;
+      background: var(--surface);
+      border: 1px solid rgba(40, 58, 87, 0.7);
+      border-radius: 13px;
+      margin-top: 10px;
+    }
+    .meta { font-size: 13px; color: var(--muted); }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1.5px; }
+    .alert {
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--warn-bg);
+      color: var(--warn-fg);
+      font-size: 13px;
+      margin-top: 10px;
+    }
+    .alert.err { background: var(--err-bg); color: var(--err-fg); }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="row">
+        <h1>SyncVault PC Bridge</h1>
+        <span id="connectionBadge" class="badge warn">WAITING FOR LINK</span>
+      </div>
+      <p id="expectedHint">Open the direct PC Connect Link generated in your SyncVault Android app (PC Bridge tab) to sign in with the exact same Google Account and access your Phone &amp; PC files.</p>
+      <div class="row">
+        <span id="statusText" class="meta">Checking secure link…</span>
+        <div class="row">
+          <button id="signInBtn" class="hidden">Sign in with Google &amp; Drive</button>
+          <button id="reconnectDriveBtn" class="sec hidden">Reconnect Google Drive</button>
+          <button id="signOutBtn" class="sec hidden">Sign Out</button>
+        </div>
+      </div>
+      <p id="driveStatusText" class="meta"></p>
+      <div id="errorBox" class="alert err hidden"></div>
+    </div>
+
+    <div id="verifyPanel" class="card hidden">
+      <h3>Step 2: Verify Same Account &amp; Approve on Phone</h3>
+      <p class="meta">Confirm the 6-digit Pairing Code shown in SyncVault on your phone. Once submitted, tap <strong>Approve &amp; Connect</strong> on your phone to unlock live file sync.</p>
+      <input id="pairCodeInput" class="mono" type="text" maxlength="6" placeholder="Enter 6-Digit Pairing Code (e.g. 482910)" />
+      <button id="verifyPairBtn">Verify Code &amp; Request Phone Approval</button>
+      <p id="verifyMsg" class="meta"></p>
+    </div>
+
+    <div id="vaultPanel" class="hidden">
+      <div class="card">
+        <h3>Upload File from PC to Your Google Drive Vault</h3>
+        <p class="meta">Files save directly inside your personal Google Drive (<code>SyncVault</code> folder, up to 25 MB/file) and appear immediately on your Android phone.</p>
+        <input id="deviceName" type="text" value="My Windows PC" placeholder="PC Name" />
+        <select id="folderSelect">
+          <option value="SSC GD Docs">SSC GD Docs</option>
+          <option value="ID Cards">ID Cards</option>
+          <option value="PC Sync">PC Sync</option>
+          <option value="Personal">Personal</option>
+        </select>
+        <input id="fileInput" type="file" />
+        <button id="uploadBtn">Upload to Personal Google Drive (Max 25 MB)</button>
+        <p id="uploadMsg" class="meta"></p>
+      </div>
+
+      <div class="card">
+        <h3>Synced Vault Files (Phone &amp; PC)</h3>
+        <div id="fileList"></div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+    import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+    import { getFirestore, collection, doc, addDoc, getDocs, updateDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    const statusText = document.getElementById("statusText");
+    const driveStatusText = document.getElementById("driveStatusText");
+    const expectedHint = document.getElementById("expectedHint");
+    const connectionBadge = document.getElementById("connectionBadge");
+    const errorBox = document.getElementById("errorBox");
+    const signInBtn = document.getElementById("signInBtn");
+    const reconnectDriveBtn = document.getElementById("reconnectDriveBtn");
+    const signOutBtn = document.getElementById("signOutBtn");
+    const verifyPanel = document.getElementById("verifyPanel");
+    const pairCodeInput = document.getElementById("pairCodeInput");
+    const verifyPairBtn = document.getElementById("verifyPairBtn");
+    const verifyMsg = document.getElementById("verifyMsg");
+    const vaultPanel = document.getElementById("vaultPanel");
+    const deviceNameInput = document.getElementById("deviceName");
+    const fileList = document.getElementById("fileList");
+    const uploadBtn = document.getElementById("uploadBtn");
+    const uploadMsg = document.getElementById("uploadMsg");
+
+    function showError(msg) {
+      errorBox.textContent = msg;
+      errorBox.classList.remove("hidden");
+    }
+
+    function clearError() {
+      errorBox.textContent = "";
+      errorBox.classList.add("hidden");
+    }
+
+    function parseLinkParams() {
+      // Prefer URL hash (#...) so pairing/config never leaves the browser in HTTP requests
+      const hashRaw = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
+      const hashParams = new URLSearchParams(hashRaw);
+      const queryParams = new URLSearchParams(window.location.search);
+      const getParam = (k) => hashParams.get(k) || queryParams.get(k) || "";
+
+      const deviceId = getParam("deviceId").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 128);
+      const pairCode = getParam("pair").replace(/[^0-9]/g, "").slice(0, 6);
+      const expectedEmail = getParam("email").trim().toLowerCase();
+      const cfgRaw = getParam("cfg").trim();
+
+      let cfg = null;
+      if (cfgRaw) {
+        try {
+          const normalized = cfgRaw.replace(/-/g, "+").replace(/_/g, "/");
+          const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+          const parsed = JSON.parse(atob(padded));
+          if (parsed && parsed.apiKey && parsed.projectId && parsed.appId && parsed.databaseId) {
+            cfg = parsed;
+            sessionStorage.setItem("syncvault_pc_cfg", JSON.stringify(cfg));
+          }
+        } catch (_e) {
+          cfg = null;
+        }
+      } else {
+        try {
+          const cached = sessionStorage.getItem("syncvault_pc_cfg");
+          if (cached) cfg = JSON.parse(cached);
+        } catch (_e) {
+          cfg = null;
+        }
+      }
+
+      if (deviceId) sessionStorage.setItem("syncvault_device_id", deviceId);
+      if (pairCode) sessionStorage.setItem("syncvault_pair_code", pairCode);
+      if (expectedEmail) sessionStorage.setItem("syncvault_expected_email", expectedEmail);
+
+      return {
+        deviceId: deviceId || sessionStorage.getItem("syncvault_device_id") || "",
+        pairCode: pairCode || sessionStorage.getItem("syncvault_pair_code") || "",
+        expectedEmail: expectedEmail || sessionStorage.getItem("syncvault_expected_email") || "",
+        cfg
+      };
+    }
+
+    const link = parseLinkParams();
+
+    if (link.pairCode) pairCodeInput.value = link.pairCode;
+    if (link.expectedEmail) {
+      expectedHint.textContent = "Phone Account to Match: " + link.expectedEmail + ". Sign in with this exact Google Account in Chrome to verify and connect.";
+    }
+
+    if (!link.cfg) {
+      statusText.textContent = "Open the full PC Connect Link from your SyncVault phone app.";
+      connectionBadge.className = "badge warn";
+      connectionBadge.textContent = "OPEN FROM PHONE LINK";
+      showError("This page must be opened using the direct Connect Link copied or shared from SyncVault -> PC Bridge on your Android phone.");
+    } else {
+      const firebaseConfig = {
+        apiKey: String(link.cfg.apiKey),
+        authDomain: String(link.cfg.projectId) + ".firebaseapp.com",
+        projectId: String(link.cfg.projectId),
+        appId: String(link.cfg.appId)
+      };
+
+      const app = initializeApp(firebaseConfig);
+      const auth = getAuth(app);
+      const db = getFirestore(app, String(link.cfg.databaseId));
+
+      let unsubFiles = null;
+      let unsubDevice = null;
+      let connectedDeviceId = null;
+      let driveAccessToken = null;
+
+      function updateDriveStatusUi() {
+        if (!auth.currentUser) {
+          driveStatusText.textContent = "";
+          reconnectDriveBtn.classList.add("hidden");
+          return;
+        }
+        if (driveAccessToken) {
+          driveStatusText.textContent = "Google Drive Connected: Files save privately in your SyncVault folder (up to 25 MB/file).";
+          reconnectDriveBtn.classList.add("hidden");
+        } else {
+          driveStatusText.textContent = "Click 'Reconnect Google Drive' to upload/download large Drive files in this Chrome session.";
+          reconnectDriveBtn.classList.remove("hidden");
+        }
+      }
+
+      async function signInWithDriveScope() {
+        clearError();
+        const provider = new GoogleAuthProvider();
+        provider.addScope("https://www.googleapis.com/auth/drive.file");
+        const result = await signInWithPopup(auth, provider);
+        const cred = GoogleAuthProvider.credentialFromResult(result);
+        driveAccessToken = cred && cred.accessToken ? cred.accessToken : null;
+        updateDriveStatusUi();
+      }
+
+      async function ensureDriveFolder(folderName, parentId) {
+        const safeName = folderName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        let q = "name='" + safeName + "' and mimeType='application/vnd.google-apps.folder' and trashed=false";
+        if (parentId) q += " and '" + parentId + "' in parents";
+        const searchResp = await fetch(
+          "https://www.googleapis.com/drive/v3/files?q=" + encodeURIComponent(q) + "&spaces=drive&fields=files(id,name)&pageSize=1",
+          { headers: { Authorization: "Bearer " + driveAccessToken } }
+        );
+        if (!searchResp.ok) throw new Error("Drive folder lookup failed (" + searchResp.status + ")");
+        const searchJson = await searchResp.json();
+        if (searchJson.files && searchJson.files.length > 0) return searchJson.files[0].id;
+
+        const meta = { name: folderName, mimeType: "application/vnd.google-apps.folder" };
+        if (parentId) meta.parents = [parentId];
+        const createResp = await fetch("https://www.googleapis.com/drive/v3/files?fields=id", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + driveAccessToken,
+            "Content-Type": "application/json; charset=UTF-8"
+          },
+          body: JSON.stringify(meta)
+        });
+        if (!createResp.ok) throw new Error("Drive folder creation failed (" + createResp.status + ")");
+        const createJson = await createResp.json();
+        return createJson.id;
+      }
+
+      async function uploadToGoogleDrive(file, subfolder) {
+        const rootId = await ensureDriveFolder("SyncVault", null);
+        const targetFolderId = await ensureDriveFolder(subfolder || "PC Sync", rootId);
+        const metadata = {
+          name: file.name.slice(0, 160),
+          mimeType: file.type || "application/octet-stream",
+          parents: [targetFolderId]
+        };
+        const form = new FormData();
+        form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+        form.append("file", file);
+        const resp = await fetch(
+          "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,webViewLink",
+          {
+            method: "POST",
+            headers: { Authorization: "Bearer " + driveAccessToken },
+            body: form
+          }
+        );
+        if (!resp.ok) throw new Error("Google Drive upload failed (" + resp.status + "). Click 'Reconnect Google Drive' and try again.");
+        return await resp.json();
+      }
+
+      function stopListeners() {
+        if (unsubFiles) { unsubFiles(); unsubFiles = null; }
+        if (unsubDevice) { unsubDevice(); unsubDevice = null; }
+      }
+
+      function watchApprovedDevice(uid, deviceId) {
+        if (unsubDevice) { unsubDevice(); unsubDevice = null; }
+        const devRef = doc(db, "users", uid, "devices", deviceId);
+        unsubDevice = onSnapshot(devRef, (snap) => {
+          if (!snap.exists()) {
+            vaultPanel.classList.add("hidden");
+            verifyPanel.classList.remove("hidden");
+            connectionBadge.className = "badge err";
+            connectionBadge.textContent = "DEVICE REMOVED";
+            return;
+          }
+          const d = snap.data();
+          if (d.name) deviceNameInput.value = d.name;
+          if (d.status === "ACTIVE" && d.trusted === true) {
+            connectedDeviceId = deviceId;
+            connectionBadge.className = "badge";
+            connectionBadge.textContent = "CONNECTED & VERIFIED";
+            verifyPanel.classList.add("hidden");
+            vaultPanel.classList.remove("hidden");
+            startFilesListener(uid);
+          } else if (d.status === "AWAITING_APPROVAL") {
+            connectionBadge.className = "badge warn";
+            connectionBadge.textContent = "APPROVE ON PHONE";
+            verifyMsg.textContent = "Google Account matched! Open SyncVault on your phone and tap 'Approve & Connect' to finish.";
+            vaultPanel.classList.add("hidden");
+          } else if (d.status === "REVOKED") {
+            connectionBadge.className = "badge err";
+            connectionBadge.textContent = "ACCESS REVOKED";
+            verifyMsg.textContent = "This PC was revoked from your phone. Create a new link on your phone to reconnect.";
+            vaultPanel.classList.add("hidden");
+            verifyPanel.classList.remove("hidden");
+          }
+        });
+      }
+
+      function startFilesListener(uid) {
+        if (unsubFiles) return;
+        const colRef = collection(db, "users", uid, "files");
+        unsubFiles = onSnapshot(colRef, (snap) => {
+          fileList.replaceChildren();
+          if (snap.empty) {
+            const emptyP = document.createElement("p");
+            emptyP.className = "meta";
+            emptyP.textContent = "No files synced yet.";
+            fileList.appendChild(emptyP);
+            return;
+          }
+          snap.forEach((docSnap) => {
+            const data = docSnap.data();
+            const row = document.createElement("div");
+            row.className = "file-item";
+
+            const left = document.createElement("div");
+            const title = document.createElement("div");
+            title.textContent = data.name || "Untitled";
+            const meta = document.createElement("div");
+            meta.className = "meta";
+            const storageLabel = data.storageProvider === "GOOGLE_DRIVE" ? "Google Drive" : "Cloud Vault";
+            meta.textContent = (data.folder || "Personal") + " • " + (data.sourceDeviceName || "Device") + " • " + storageLabel;
+            left.appendChild(title);
+            left.appendChild(meta);
+
+            const dlBtn = document.createElement("button");
+            dlBtn.className = "sec";
+            dlBtn.textContent = "Download";
+            dlBtn.onclick = async () => {
+              if (data.storageProvider === "GOOGLE_DRIVE" && data.driveFileId) {
+                if (!driveAccessToken) {
+                  uploadMsg.textContent = "Click 'Reconnect Google Drive' at the top to download Drive files.";
+                  return;
+                }
+                dlBtn.textContent = "Downloading…";
+                try {
+                  const resp = await fetch(
+                    "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(data.driveFileId) + "?alt=media",
+                    { headers: { Authorization: "Bearer " + driveAccessToken } }
+                  );
+                  if (!resp.ok) throw new Error("Drive download failed (" + resp.status + ")");
+                  const blob = await resp.blob();
+                  const a = document.createElement("a");
+                  a.href = URL.createObjectURL(blob);
+                  a.download = data.name || "vault_file";
+                  a.click();
+                } catch (err) {
+                  uploadMsg.textContent = err.message;
+                } finally {
+                  dlBtn.textContent = "Download";
+                }
+                return;
+              }
+              const a = document.createElement("a");
+              if (data.contentBase64) {
+                a.href = "data:" + (data.mimeType || "application/octet-stream") + ";base64," + data.contentBase64;
+              } else {
+                const blob = new Blob([data.noteText || ""], { type: "text/plain" });
+                a.href = URL.createObjectURL(blob);
+              }
+              a.download = data.name || "vault_file";
+              a.click();
+            };
+
+            row.appendChild(left);
+            row.appendChild(dlBtn);
+            fileList.appendChild(row);
+          });
+        });
+      }
+
+      signInBtn.onclick = async () => {
+        try {
+          await signInWithDriveScope();
+        } catch (e) {
+          if (e && e.code === "auth/unauthorized-domain") {
+            showError(
+              "One-time setup needed: Add '" + window.location.hostname +
+              "' in Firebase Console -> Authentication -> Settings -> Authorized domains, then refresh this page."
+            );
+          } else {
+            showError("Google Sign-In failed: " + (e && e.message ? e.message : String(e)));
+          }
+        }
+      };
+
+      reconnectDriveBtn.onclick = async () => {
+        try {
+          await signInWithDriveScope();
+        } catch (e) {
+          showError("Google Drive authorization failed: " + (e && e.message ? e.message : String(e)));
+        }
+      };
+
+      signOutBtn.onclick = async () => {
+        stopListeners();
+        connectedDeviceId = null;
+        driveAccessToken = null;
+        await signOut(auth);
+      };
+
+      verifyPairBtn.onclick = async () => {
+        const user = auth.currentUser;
+        const enteredCode = (pairCodeInput.value || "").replace(/[^0-9]/g, "").slice(0, 6);
+        if (!user) return;
+        if (enteredCode.length !== 6) {
+          verifyMsg.textContent = "Enter the 6-digit Pairing Code shown on your phone.";
+          return;
+        }
+        verifyMsg.textContent = "Verifying pairing code with your phone…";
+        try {
+          const snap = await getDocs(collection(db, "users", user.uid, "devices"));
+          let matchedDoc = null;
+          snap.forEach((d) => {
+            const data = d.data();
+            if (data.status !== "REVOKED" && data.pairingCode === enteredCode) {
+              if (!link.deviceId || d.id === link.deviceId) {
+                matchedDoc = d;
+              }
+            }
+          });
+          if (!matchedDoc) {
+            verifyMsg.textContent = "Code not found or revoked. Check the 6-digit code in SyncVault -> PC Bridge on your phone.";
+            return;
+          }
+          const devData = matchedDoc.data();
+          if (devData.status === "PENDING_PAIR") {
+            await updateDoc(doc(db, "users", user.uid, "devices", matchedDoc.id), {
+              status: "AWAITING_APPROVAL",
+              lastSeenAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            });
+          }
+          watchApprovedDevice(user.uid, matchedDoc.id);
+        } catch (err) {
+          verifyMsg.textContent = "Verification error: " + (err && err.message ? err.message : String(err));
+        }
+      };
+
+      onAuthStateChanged(auth, (user) => {
+        stopListeners();
+        connectedDeviceId = null;
+        clearError();
+        if (!user) {
+          driveAccessToken = null;
+          statusText.textContent = "Ready to sign in with Google";
+          connectionBadge.className = "badge warn";
+          connectionBadge.textContent = "STEP 1: SIGN IN";
+          signInBtn.classList.remove("hidden");
+          signOutBtn.classList.add("hidden");
+          verifyPanel.classList.add("hidden");
+          vaultPanel.classList.add("hidden");
+          updateDriveStatusUi();
+          return;
+        }
+
+        const signedEmail = (user.email || "").toLowerCase();
+        if (link.expectedEmail && signedEmail && signedEmail !== link.expectedEmail) {
+          statusText.textContent = "Account mismatch! Signed in as " + signedEmail + " but phone uses " + link.expectedEmail + ".";
+          connectionBadge.className = "badge err";
+          connectionBadge.textContent = "ACCOUNT MISMATCH";
+          signInBtn.classList.add("hidden");
+          signOutBtn.classList.remove("hidden");
+          verifyPanel.classList.add("hidden");
+          vaultPanel.classList.add("hidden");
+          updateDriveStatusUi();
+          return;
+        }
+
+        statusText.textContent = "Account verified: " + (user.email || user.uid);
+        signInBtn.classList.add("hidden");
+        signOutBtn.classList.remove("hidden");
+        verifyPanel.classList.remove("hidden");
+        connectionBadge.className = "badge warn";
+        connectionBadge.textContent = "STEP 2: VERIFY CODE";
+        updateDriveStatusUi();
+
+        if (link.deviceId) {
+          watchApprovedDevice(user.uid, link.deviceId);
+        }
+      });
+
+      uploadBtn.onclick = async () => {
+        const user = auth.currentUser;
+        const input = document.getElementById("fileInput");
+        if (!user || !connectedDeviceId || !input.files || !input.files[0]) {
+          uploadMsg.textContent = "Choose a file first.";
+          return;
+        }
+        const file = input.files[0];
+        const folder = document.getElementById("folderSelect").value;
+        const mime = file.type || "application/octet-stream";
+        const cat = mime.includes("pdf") ? "PDF" : mime.startsWith("image/") ? "IMAGE" : "DOCUMENT";
+
+        if (driveAccessToken) {
+          if (file.size > 26214400) {
+            uploadMsg.textContent = "File exceeds 25 MB upload limit.";
+            return;
+          }
+          uploadMsg.textContent = "Uploading '" + file.name + "' to your Google Drive SyncVault folder…";
+          try {
+            const uploaded = await uploadToGoogleDrive(file, folder);
+            const payload = {
+              userId: user.uid,
+              name: file.name.slice(0, 160),
+              folder: folder,
+              category: cat,
+              mimeType: mime.slice(0, 120),
+              sizeBytes: file.size,
+              storageProvider: "GOOGLE_DRIVE",
+              driveFileId: uploaded.id,
+              sourceDeviceId: connectedDeviceId,
+              sourceDeviceName: (deviceNameInput.value || "My PC").slice(0, 80),
+              sourcePlatform: "PC",
+              pinned: false,
+              sensitive: true,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            };
+            if (uploaded.webViewLink && uploaded.webViewLink.startsWith("https://")) {
+              payload.driveWebViewLink = uploaded.webViewLink;
+            }
+            await addDoc(collection(db, "users", user.uid, "files"), payload);
+            uploadMsg.textContent = "Uploaded '" + file.name + "' to your Google Drive! Open it anytime on your phone.";
+            input.value = "";
+          } catch (err) {
+            uploadMsg.textContent = "Drive upload failed: " + (err && err.message ? err.message : String(err));
+          }
+          return;
+        }
+
+        if (file.size > 520000) {
+          uploadMsg.textContent = "Click 'Reconnect Google Drive' at the top to upload files larger than 520 KB (up to 25 MB).";
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = async () => {
+          const resultStr = String(reader.result || "");
+          const base64 = resultStr.includes(",") ? resultStr.split(",")[1] : "";
+          try {
+            await addDoc(collection(db, "users", user.uid, "files"), {
+              userId: user.uid,
+              name: file.name.slice(0, 160),
+              folder: folder,
+              category: cat,
+              mimeType: mime.slice(0, 120),
+              sizeBytes: file.size,
+              storageProvider: "FIRESTORE",
+              contentBase64: base64,
+              sourceDeviceId: connectedDeviceId,
+              sourceDeviceName: (deviceNameInput.value || "My PC").slice(0, 80),
+              sourcePlatform: "PC",
+              pinned: false,
+              sensitive: true,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp()
+            });
+            uploadMsg.textContent = "Uploaded " + file.name + " to SyncVault! Open it anytime on your phone.";
+            input.value = "";
+          } catch (err) {
+            uploadMsg.textContent = "Upload failed: " + (err && err.message ? err.message : String(err));
+          }
+        };
+        reader.readAsDataURL(file);
+      };
+    }
+  </script>
+</body>
+</html>

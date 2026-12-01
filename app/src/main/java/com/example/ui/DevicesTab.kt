@@ -26,9 +26,11 @@ import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LaptopMac
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material3.AlertDialog
@@ -37,7 +39,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -81,12 +83,16 @@ fun DevicesTab(
     onApproveDevice: (LinkedDevice) -> Unit,
     onRevokeDevice: (LinkedDevice) -> Unit,
     onDeleteDevice: (LinkedDevice) -> Unit,
-    onExportPcPortal: () -> Unit,
     onShareConnectUrl: (pcName: String, connectUrl: String, pairingCode: String) -> Unit,
     onCopyFeedback: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var showPairDialog by remember { mutableStateOf(false) }
+    var showPortalUrlDialog by remember { mutableStateOf(false) }
+    var portalBaseUrl by remember(context) {
+        mutableStateOf(FileBridgeUtils.getPcPortalBaseUrl(context))
+    }
 
     val allDevices = (devicesState as? UiState.Success)?.data.orEmpty()
     val pendingApprovalDevices = allDevices.filter { it.parsedStatus() == DeviceStatus.AWAITING_APPROVAL }
@@ -163,7 +169,7 @@ fun DevicesTab(
             }
         }
 
-        // PC Bridge Setup & 3-Step Guide Card
+        // Direct Chrome Link PC Bridge Hero Card (Zero HTML File Sending)
         item(key = "pc_bridge_hero") {
             Surface(
                 shape = RoundedCornerShape(22.dp),
@@ -193,9 +199,9 @@ fun DevicesTab(
                                     .size(26.dp)
                             )
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "PC ↔ Phone Connect Bridge",
+                                text = "Direct Chrome PC Bridge",
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -207,7 +213,7 @@ fun DevicesTab(
                         }
                     }
 
-                    // 3 Clear Connection Steps
+                    // 3 Simple Zero-File-Sending Steps
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
@@ -219,52 +225,98 @@ fun DevicesTab(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "How to Connect Your PC (3 Steps)",
+                                text = "Open Directly in PC Chrome (No File Needed)",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "1. Tap 'Link New PC' to generate a 6-digit Code & PC Connect URL.",
+                                text = "1. Tap 'Link New PC' to create a 1-click Chrome Login Link & 6-digit code.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "2. Share 'SyncVault_PC_Portal.html' to your PC, run 'python -m http.server 8080' in that folder, and open the Connect URL in Chrome/Edge.",
+                                text = "2. Copy or share that single link and open it directly in Google Chrome on your PC.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "3. Sign in on PC with the EXACT SAME Google Account & enter the 6-digit code — then tap 'Approve PC' here on your phone to unlock sync!",
+                                text = "3. Sign in with the SAME Google Account in Chrome, verify the 6-digit code, and tap 'Approve & Connect' here!",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    // Active Portal Web Address Pill
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (portalBaseUrl.isNotBlank()) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+                        } else {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (portalBaseUrl.isNotBlank()) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.5f)
+                            }
+                        )
                     ) {
-                        Button(
-                            onClick = { showPairDialog = true },
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("pair_new_pc_button")
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Link New PC")
+                            Icon(
+                                imageVector = Icons.Filled.Public,
+                                contentDescription = null,
+                                tint = if (portalBaseUrl.isNotBlank()) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (portalBaseUrl.isNotBlank()) "Live PC Portal URL Active" else "Set Your Live Portal URL",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = portalBaseUrl.ifBlank {
+                                        "GitHub-built APK auto-fills your Pages URL, or tap Edit to paste https://<user>.github.io/<repo>/"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = { showPortalUrlDialog = true },
+                                modifier = Modifier.testTag("edit_portal_url_button")
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (portalBaseUrl.isNotBlank()) "Edit" else "Set URL")
+                            }
                         }
-                        OutlinedButton(
-                            onClick = onExportPcPortal,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("export_pc_portal_button")
-                        ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Share PC Portal")
-                        }
+                    }
+
+                    Button(
+                        onClick = { showPairDialog = true },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pair_new_pc_button")
+                    ) {
+                        Icon(Icons.Filled.AddLink, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Link New PC & Generate Chrome Link")
                     }
                 }
             }
@@ -401,7 +453,7 @@ fun DevicesTab(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Text(
-                                text = "No devices registered yet. Tap 'Link New PC' to generate a Connect URL & 6-digit code for your home computer.",
+                                text = "No devices registered yet. Tap 'Link New PC' to generate a direct Chrome login link & 6-digit code for your computer.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(16.dp)
@@ -413,9 +465,11 @@ fun DevicesTab(
                         val isThisPhone = device.id == currentDeviceId
                         val connectUrl = if (!isThisPhone && !device.pairingCode.isNullOrBlank()) {
                             FileBridgeUtils.buildPcConnectUrl(
+                                context = context,
                                 deviceId = device.id,
                                 pairingCode = device.pairingCode,
-                                accountEmail = userEmail
+                                accountEmail = userEmail,
+                                overrideBaseUrl = portalBaseUrl
                             )
                         } else null
 
@@ -423,9 +477,10 @@ fun DevicesTab(
                             device = device,
                             isThisPhone = isThisPhone,
                             connectUrl = connectUrl,
+                            onNeedPortalUrl = { showPortalUrlDialog = true },
                             onCopyUrl = { url ->
                                 clipboard.setText(AnnotatedString(url))
-                                onCopyFeedback("PC Connect URL copied! Open it on your PC browser.")
+                                onCopyFeedback("Chrome PC Login Link copied! Open it directly in Chrome on your PC.")
                             },
                             onShareUrl = { url ->
                                 onShareConnectUrl(device.name, url, device.pairingCode.orEmpty())
@@ -449,6 +504,27 @@ fun DevicesTab(
             onDismiss = { showPairDialog = false }
         )
     }
+
+    if (showPortalUrlDialog) {
+        PortalUrlDialog(
+            currentUrl = portalBaseUrl,
+            onSave = { rawInput ->
+                FileBridgeUtils.savePcPortalBaseUrl(context, rawInput)
+                    .onSuccess { updated ->
+                        portalBaseUrl = updated
+                        showPortalUrlDialog = false
+                        onCopyFeedback(
+                            if (updated.isNotBlank()) "PC Portal URL saved! Ready to copy Chrome login links."
+                            else "Reset to default GitHub Pages Portal URL."
+                        )
+                    }
+                    .onFailure { err ->
+                        onCopyFeedback(err.localizedMessage ?: "Please enter a valid https:// URL.")
+                    }
+            },
+            onDismiss = { showPortalUrlDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -456,6 +532,7 @@ private fun DeviceCard(
     device: LinkedDevice,
     isThisPhone: Boolean,
     connectUrl: String?,
+    onNeedPortalUrl: () -> Unit,
     onCopyUrl: (String) -> Unit,
     onShareUrl: (String) -> Unit,
     onApprove: () -> Unit,
@@ -555,9 +632,7 @@ private fun DeviceCard(
                 }
             }
 
-            if ((status == DeviceStatus.PENDING_PAIR || status == DeviceStatus.AWAITING_APPROVAL) &&
-                !device.pairingCode.isNullOrBlank()
-            ) {
+            if (!isThisPhone && status != DeviceStatus.REVOKED && !device.pairingCode.isNullOrBlank()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -609,26 +684,40 @@ private fun DeviceCard(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                IconButton(
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
                                     onClick = { onCopyUrl(connectUrl) },
-                                    modifier = Modifier.testTag("copy_pc_url_${device.id}")
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("copy_pc_url_${device.id}")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ContentCopy,
-                                        contentDescription = "Copy PC Connect URL",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Copy Chrome Link")
                                 }
-                                IconButton(
+                                Button(
                                     onClick = { onShareUrl(connectUrl) },
-                                    modifier = Modifier.testTag("share_pc_url_${device.id}")
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("share_pc_url_${device.id}")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Share,
-                                        contentDescription = "Share PC Connect URL",
-                                        tint = MaterialTheme.colorScheme.secondary
-                                    )
+                                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Share Link")
                                 }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onNeedPortalUrl,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Set Live Portal URL to Generate Chrome Link")
                             }
                         }
                     }
@@ -682,6 +771,49 @@ private fun DeviceCard(
 }
 
 @Composable
+private fun PortalUrlDialog(
+    currentUrl: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var urlInput by remember(currentUrl) { mutableStateOf(currentUrl) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Live PC Chrome Portal URL") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Paste your GitHub Pages URL (auto-deployed when you push to GitHub with Pages set to GitHub Actions). SyncVault uses it to generate 1-click Chrome login links.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it.take(240) },
+                    label = { Text("https://username.github.io/repo-name/") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("portal_url_input")
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(urlInput) },
+                modifier = Modifier.testTag("save_portal_url_button")
+            ) {
+                Text("Save URL")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
 private fun LinkPcDialog(
     onConfirm: (name: String, platform: DevicePlatform) -> Unit,
     onDismiss: () -> Unit
@@ -695,7 +827,7 @@ private fun LinkPcDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Register your home PC or laptop to generate a PC Connect URL and 6-digit verification code tied to your Google Account.",
+                    text = "Register your PC or laptop to generate a direct Chrome login link and 6-digit verification code tied to your Google Account.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -733,7 +865,7 @@ private fun LinkPcDialog(
                 enabled = pcName.isNotBlank(),
                 modifier = Modifier.testTag("confirm_pair_pc_button")
             ) {
-                Text("Generate Connect URL")
+                Text("Generate Chrome Link")
             }
         },
         dismissButton = {

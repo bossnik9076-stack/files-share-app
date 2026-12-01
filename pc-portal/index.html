@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SyncVault PC Bridge — Direct Chrome Login</title>
+  <title>SyncVault PC Bridge — Selective Phone &amp; PC Sync</title>
   <style>
     :root {
       --bg: #070D19;
@@ -18,6 +18,7 @@
       --warn-fg: #F5A623;
       --err-bg: #4B1420;
       --err-fg: #FF6B7A;
+      --ok-bg: #093B3B;
     }
     * { box-sizing: border-box; }
     body {
@@ -27,7 +28,7 @@
       color: var(--text);
       min-height: 100vh;
     }
-    .wrap { max-width: 880px; margin: 0 auto; padding: 28px 18px 56px; }
+    .wrap { max-width: 920px; margin: 0 auto; padding: 28px 18px 56px; }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
@@ -48,13 +49,18 @@
       font-size: 14px;
       cursor: pointer;
     }
-    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.sec {
       background: var(--surface);
       color: var(--text);
       border: 1px solid var(--border);
     }
-    input, select {
+    button.sm {
+      padding: 7px 12px;
+      font-size: 12px;
+      border-radius: 9px;
+    }
+    input[type="text"], input[type="search"], select {
       background: var(--surface);
       color: var(--text);
       border: 1px solid var(--border);
@@ -64,28 +70,68 @@
       margin-bottom: 10px;
       font-size: 14px;
     }
+    input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--primary);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
     .row { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+    .row-start { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    @media (max-width: 640px) { .grid-2 { grid-template-columns: 1fr; } }
     .badge {
       display: inline-block;
       padding: 5px 11px;
       border-radius: 999px;
       font-size: 12px;
       font-weight: 700;
-      background: #093B3B;
+      background: var(--ok-bg);
       color: var(--primary);
     }
     .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
     .badge.err { background: var(--err-bg); color: var(--err-fg); }
+    .checklist-box {
+      max-height: 340px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      background: rgba(7, 13, 25, 0.55);
+      padding: 8px;
+      margin: 10px 0 12px;
+    }
     .file-item {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 12px;
-      padding: 13px;
+      padding: 11px 12px;
       background: var(--surface);
       border: 1px solid rgba(40, 58, 87, 0.7);
-      border-radius: 13px;
-      margin-top: 10px;
+      border-radius: 12px;
+      margin-top: 8px;
+    }
+    .file-item:first-child { margin-top: 0; }
+    .file-item.selected {
+      border-color: var(--primary);
+      background: rgba(20, 224, 200, 0.08);
+    }
+    .file-label {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+    }
+    .file-info { min-width: 0; flex: 1; }
+    .file-name {
+      font-weight: 600;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .meta { font-size: 13px; color: var(--muted); }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 1.5px; }
@@ -98,6 +144,20 @@
       margin-top: 10px;
     }
     .alert.err { background: var(--err-bg); color: var(--err-fg); }
+    .alert.ok { background: var(--ok-bg); color: var(--primary); }
+    .progress-wrap {
+      height: 8px;
+      border-radius: 999px;
+      background: var(--surface);
+      overflow: hidden;
+      margin: 8px 0;
+    }
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: var(--primary);
+      transition: width 0.2s ease;
+    }
     .hidden { display: none; }
   </style>
 </head>
@@ -111,7 +171,7 @@
       <p id="expectedHint">Open the direct PC Connect Link generated in your SyncVault Android app (PC Bridge tab) to sign in with the exact same Google Account and access your Phone &amp; PC files.</p>
       <div class="row">
         <span id="statusText" class="meta">Checking secure link…</span>
-        <div class="row">
+        <div class="row-start">
           <button id="signInBtn" class="hidden">Sign in with Google &amp; Drive</button>
           <button id="reconnectDriveBtn" class="sec hidden">Reconnect Google Drive</button>
           <button id="signOutBtn" class="sec hidden">Sign Out</button>
@@ -123,30 +183,72 @@
 
     <div id="verifyPanel" class="card hidden">
       <h3>Step 2: Verify Same Account &amp; Approve on Phone</h3>
-      <p class="meta">Confirm the 6-digit Pairing Code shown in SyncVault on your phone. Once submitted, tap <strong>Approve &amp; Connect</strong> on your phone to unlock live file sync.</p>
+      <p class="meta">Confirm the 6-digit Pairing Code shown in SyncVault on your phone. Once submitted, tap <strong>Approve &amp; Connect</strong> on your phone to unlock selective sync.</p>
       <input id="pairCodeInput" class="mono" type="text" maxlength="6" placeholder="Enter 6-Digit Pairing Code (e.g. 482910)" />
       <button id="verifyPairBtn">Verify Code &amp; Request Phone Approval</button>
       <p id="verifyMsg" class="meta"></p>
     </div>
 
     <div id="vaultPanel" class="hidden">
-      <div class="card">
-        <h3>Upload File from PC to Your Google Drive Vault</h3>
-        <p class="meta">Files save directly inside your personal Google Drive (<code>SyncVault</code> folder, up to 25 MB/file) and appear immediately on your Android phone.</p>
-        <input id="deviceName" type="text" value="My Windows PC" placeholder="PC Name" />
-        <select id="folderSelect">
-          <option value="SSC GD Docs">SSC GD Docs</option>
-          <option value="ID Cards">ID Cards</option>
-          <option value="PC Sync">PC Sync</option>
-          <option value="Personal">Personal</option>
-        </select>
-        <input id="fileInput" type="file" />
-        <button id="uploadBtn">Upload to Personal Google Drive (Max 25 MB)</button>
+      <div class="card" id="selectiveUploadCard">
+        <div class="row">
+          <h3>Selective PC File Loader (Save ONLY What You Tick)</h3>
+          <span class="badge">ZERO AUTO-UPLOAD</span>
+        </div>
+        <p class="meta">Load any PC folder or multiple files below to preview them locally in Chrome. <strong>Nothing is saved or uploaded</strong> until you check the exact files you want and click <strong>Save Selected</strong> (or press Enter).</p>
+
+        <div class="grid-2">
+          <input id="deviceName" type="text" value="My Windows PC" placeholder="PC Name" />
+          <select id="folderSelect">
+            <option value="SSC GD Docs">Vault Folder: SSC GD Docs</option>
+            <option value="ID Cards">Vault Folder: ID Cards</option>
+            <option value="PC Sync">Vault Folder: PC Sync</option>
+            <option value="Personal">Vault Folder: Personal</option>
+          </select>
+        </div>
+
+        <input id="folderInput" type="file" webkitdirectory directory multiple class="hidden" />
+        <input id="fileInput" type="file" multiple class="hidden" />
+
+        <div class="row-start" style="margin-bottom: 10px;">
+          <button id="loadFolderBtn" type="button">Load PC Folder (Browse &amp; Tick)</button>
+          <button id="pickFilesBtn" type="button" class="sec">Pick Specific Files</button>
+          <button id="clearStagedBtn" type="button" class="sec hidden">Clear List</button>
+        </div>
+
+        <div id="stagedPanel" class="hidden">
+          <div class="row" style="margin-bottom: 8px;">
+            <span id="stagedSummary" class="meta"></span>
+            <div class="row-start">
+              <button id="selectVisibleBtn" type="button" class="sec sm">Tick Visible</button>
+              <button id="deselectAllBtn" type="button" class="sec sm">Untick All</button>
+            </div>
+          </div>
+
+          <input id="stagedSearchInput" type="search" placeholder="Search loaded PC files by name or subfolder…" />
+          <div id="stagedList" class="checklist-box"></div>
+
+          <div class="row">
+            <span id="selectedCountLabel" class="meta">Selected: 0 files (Unchecked files will NOT be saved)</span>
+            <button id="uploadBtn" type="button" disabled>Save Selected Files (0)</button>
+          </div>
+        </div>
+
+        <div id="uploadProgressWrap" class="progress-wrap hidden">
+          <div id="uploadProgressBar" class="progress-bar"></div>
+        </div>
         <p id="uploadMsg" class="meta"></p>
       </div>
 
       <div class="card">
-        <h3>Synced Vault Files (Phone &amp; PC)</h3>
+        <div class="row" style="margin-bottom: 8px;">
+          <div>
+            <h3>Synced Vault Files (Phone &amp; PC)</h3>
+            <span class="meta">Only files you explicitly saved appear here. Tick files to download selected items to your PC.</span>
+          </div>
+          <button id="downloadSelectedBtn" type="button" class="sec hidden">Download Selected (0)</button>
+        </div>
+        <input id="vaultSearchInput" type="search" placeholder="Search synced files…" />
         <div id="fileList"></div>
       </div>
     </div>
@@ -156,6 +258,9 @@
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
     import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
     import { getFirestore, collection, doc, addDoc, getDocs, updateDoc, onSnapshot, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+    const MAX_DRIVE_BYTES = 26214400; // 25 MB
+    const MAX_INLINE_BYTES = 520000;  // 520 KB fallback
 
     const statusText = document.getElementById("statusText");
     const driveStatusText = document.getElementById("driveStatusText");
@@ -171,9 +276,32 @@
     const verifyMsg = document.getElementById("verifyMsg");
     const vaultPanel = document.getElementById("vaultPanel");
     const deviceNameInput = document.getElementById("deviceName");
-    const fileList = document.getElementById("fileList");
+    const folderInput = document.getElementById("folderInput");
+    const fileInput = document.getElementById("fileInput");
+    const loadFolderBtn = document.getElementById("loadFolderBtn");
+    const pickFilesBtn = document.getElementById("pickFilesBtn");
+    const clearStagedBtn = document.getElementById("clearStagedBtn");
+    const stagedPanel = document.getElementById("stagedPanel");
+    const stagedSummary = document.getElementById("stagedSummary");
+    const stagedSearchInput = document.getElementById("stagedSearchInput");
+    const stagedList = document.getElementById("stagedList");
+    const selectVisibleBtn = document.getElementById("selectVisibleBtn");
+    const deselectAllBtn = document.getElementById("deselectAllBtn");
+    const selectedCountLabel = document.getElementById("selectedCountLabel");
     const uploadBtn = document.getElementById("uploadBtn");
+    const uploadProgressWrap = document.getElementById("uploadProgressWrap");
+    const uploadProgressBar = document.getElementById("uploadProgressBar");
     const uploadMsg = document.getElementById("uploadMsg");
+    const vaultSearchInput = document.getElementById("vaultSearchInput");
+    const fileList = document.getElementById("fileList");
+    const downloadSelectedBtn = document.getElementById("downloadSelectedBtn");
+
+    function formatSize(bytes) {
+      if (bytes < 1024) return bytes + " B";
+      if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
+      if (bytes < 1073741824) return (bytes / 1048576).toFixed(2) + " MB";
+      return (bytes / 1073741824).toFixed(2) + " GB";
+    }
 
     function showError(msg) {
       errorBox.textContent = msg;
@@ -186,7 +314,6 @@
     }
 
     function parseLinkParams() {
-      // Prefer URL hash (#...) so pairing/config never leaves the browser in HTTP requests
       const hashRaw = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
       const hashParams = new URLSearchParams(hashRaw);
       const queryParams = new URLSearchParams(window.location.search);
@@ -259,6 +386,192 @@
       let unsubDevice = null;
       let connectedDeviceId = null;
       let driveAccessToken = null;
+      let isUploading = false;
+
+      // Local PC staged file list: [{ id, file, path, checked }]
+      let stagedItems = [];
+      let nextStagedId = 1;
+
+      // Synced vault docs for selective PC download
+      let syncedDocs = [];
+      const selectedDownloadIds = new Set();
+
+      function getCurrentSizeLimit() {
+        return driveAccessToken ? MAX_DRIVE_BYTES : MAX_INLINE_BYTES;
+      }
+
+      function updateStagedControls() {
+        if (stagedItems.length === 0) {
+          stagedPanel.classList.add("hidden");
+          clearStagedBtn.classList.add("hidden");
+          return;
+        }
+        stagedPanel.classList.remove("hidden");
+        clearStagedBtn.classList.remove("hidden");
+
+        const selected = stagedItems.filter((item) => item.checked);
+        const totalSelectedBytes = selected.reduce((sum, item) => sum + item.file.size, 0);
+        stagedSummary.textContent = "Loaded " + stagedItems.length + " file(s) locally — tick ONLY what you want to save:";
+        selectedCountLabel.textContent =
+          "Selected: " + selected.length + " of " + stagedItems.length +
+          " (" + formatSize(totalSelectedBytes) + ") • Unchecked files are NOT saved";
+        uploadBtn.textContent = isUploading ? "Saving Selected…" : "Save Selected Files (" + selected.length + ")";
+        uploadBtn.disabled = isUploading || selected.length === 0;
+      }
+
+      function renderStagedList() {
+        const q = (stagedSearchInput.value || "").trim().toLowerCase();
+        const limit = getCurrentSizeLimit();
+        stagedList.replaceChildren();
+
+        const visible = stagedItems.filter((item) => {
+          if (!q) return true;
+          return item.file.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q);
+        });
+
+        if (visible.length === 0) {
+          const emptyP = document.createElement("p");
+          emptyP.className = "meta";
+          emptyP.style.padding = "10px";
+          emptyP.textContent = "No loaded files match your search.";
+          stagedList.appendChild(emptyP);
+          updateStagedControls();
+          return;
+        }
+
+        visible.forEach((item) => {
+          const tooLarge = item.file.size > limit;
+          const row = document.createElement("div");
+          row.className = "file-item" + (item.checked ? " selected" : "");
+
+          const label = document.createElement("label");
+          label.className = "file-label";
+
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = item.checked && !tooLarge;
+          cb.disabled = tooLarge || isUploading;
+          if (tooLarge && item.checked) item.checked = false;
+          cb.onchange = () => {
+            item.checked = cb.checked;
+            row.className = "file-item" + (item.checked ? " selected" : "");
+            updateStagedControls();
+          };
+
+          const info = document.createElement("div");
+          info.className = "file-info";
+
+          const title = document.createElement("div");
+          title.className = "file-name";
+          title.textContent = item.file.name;
+
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const pathLabel = item.path && item.path !== item.file.name ? item.path + " • " : "";
+          meta.textContent = pathLabel + formatSize(item.file.size) + (tooLarge
+            ? (driveAccessToken ? " • Exceeds 25 MB limit" : " • Reconnect Google Drive for >520 KB")
+            : "");
+
+          info.appendChild(title);
+          info.appendChild(meta);
+          label.appendChild(cb);
+          label.appendChild(info);
+          row.appendChild(label);
+
+          const removeBtn = document.createElement("button");
+          removeBtn.type = "button";
+          removeBtn.className = "sec sm";
+          removeBtn.textContent = "Remove";
+          removeBtn.disabled = isUploading;
+          removeBtn.onclick = () => {
+            stagedItems = stagedItems.filter((x) => x.id !== item.id);
+            renderStagedList();
+          };
+          row.appendChild(removeBtn);
+
+          stagedList.appendChild(row);
+        });
+
+        updateStagedControls();
+      }
+
+      function addFilesToStaging(fileListObj, defaultChecked) {
+        if (!fileListObj || fileListObj.length === 0) return;
+        const limit = getCurrentSizeLimit();
+        const existingKeys = new Set(stagedItems.map((x) => x.path + "::" + x.file.size));
+        let addedCount = 0;
+
+        for (const f of Array.from(fileListObj)) {
+          // Skip hidden OS metadata files (e.g. .DS_Store, desktop.ini, thumbs.db)
+          const lower = f.name.toLowerCase();
+          if (lower === ".ds_store" || lower === "thumbs.db" || lower === "desktop.ini") continue;
+          const relPath = f.webkitRelativePath || f.name;
+          const key = relPath + "::" + f.size;
+          if (existingKeys.has(key)) continue;
+          existingKeys.add(key);
+          stagedItems.push({
+            id: nextStagedId++,
+            file: f,
+            path: relPath,
+            checked: defaultChecked && f.size <= limit
+          });
+          addedCount++;
+        }
+
+        if (addedCount > 0) {
+          uploadMsg.textContent = defaultChecked
+            ? "Loaded " + addedCount + " file(s). Untick any you don't want, then click 'Save Selected Files'."
+            : "Loaded " + addedCount + " file(s) from folder locally (all unticked). Tick ONLY the exact files you want and click 'Save Selected Files' (or press Enter).";
+        }
+        renderStagedList();
+      }
+
+      loadFolderBtn.onclick = () => {
+        folderInput.value = "";
+        folderInput.click();
+      };
+      pickFilesBtn.onclick = () => {
+        fileInput.value = "";
+        fileInput.click();
+      };
+      folderInput.onchange = () => {
+        // Folder loads UNCHECKED by default so zero unwanted/faltu files are saved!
+        addFilesToStaging(folderInput.files, false);
+      };
+      fileInput.onchange = () => {
+        // Specific hand-picked files start checked, user can still untick any before Save!
+        addFilesToStaging(fileInput.files, true);
+      };
+      clearStagedBtn.onclick = () => {
+        if (isUploading) return;
+        stagedItems = [];
+        uploadMsg.textContent = "";
+        renderStagedList();
+      };
+      stagedSearchInput.oninput = () => renderStagedList();
+      selectVisibleBtn.onclick = () => {
+        if (isUploading) return;
+        const q = (stagedSearchInput.value || "").trim().toLowerCase();
+        const limit = getCurrentSizeLimit();
+        stagedItems.forEach((item) => {
+          const matches = !q || item.file.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q);
+          if (matches && item.file.size <= limit) item.checked = true;
+        });
+        renderStagedList();
+      };
+      deselectAllBtn.onclick = () => {
+        if (isUploading) return;
+        stagedItems.forEach((item) => { item.checked = false; });
+        renderStagedList();
+      };
+
+      // Pressing Enter inside the selective upload card triggers Save Selected when ready
+      document.getElementById("selectiveUploadCard").addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" && !uploadBtn.disabled && document.activeElement !== stagedSearchInput) {
+          ev.preventDefault();
+          uploadBtn.click();
+        }
+      });
 
       function updateDriveStatusUi() {
         if (!auth.currentUser) {
@@ -267,12 +580,13 @@
           return;
         }
         if (driveAccessToken) {
-          driveStatusText.textContent = "Google Drive Connected: Files save privately in your SyncVault folder (up to 25 MB/file).";
+          driveStatusText.textContent = "Google Drive Connected: Selected files save privately in your SyncVault folder (up to 25 MB/file).";
           reconnectDriveBtn.classList.add("hidden");
         } else {
-          driveStatusText.textContent = "Click 'Reconnect Google Drive' to upload/download large Drive files in this Chrome session.";
+          driveStatusText.textContent = "Click 'Reconnect Google Drive' to upload/download large Drive files (up to 25 MB) in this Chrome session.";
           reconnectDriveBtn.classList.remove("hidden");
         }
+        if (stagedItems.length > 0) renderStagedList();
       }
 
       async function signInWithDriveScope() {
@@ -335,6 +649,159 @@
         return await resp.json();
       }
 
+      function readFileAsBase64(file) {
+        return new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const resultStr = String(reader.result || "");
+            resolve(resultStr.includes(",") ? resultStr.split(",")[1] : "");
+          };
+          reader.onerror = () => reject(new Error("Could not read file " + file.name));
+          reader.readAsDataURL(file);
+        });
+      }
+
+      async function downloadVaultItem(data) {
+        if (data.storageProvider === "GOOGLE_DRIVE" && data.driveFileId) {
+          if (!driveAccessToken) {
+            throw new Error("Click 'Reconnect Google Drive' at the top to download Drive files.");
+          }
+          const resp = await fetch(
+            "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(data.driveFileId) + "?alt=media",
+            { headers: { Authorization: "Bearer " + driveAccessToken } }
+          );
+          if (!resp.ok) throw new Error("Drive download failed (" + resp.status + ")");
+          const blob = await resp.blob();
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = data.name || "vault_file";
+          a.click();
+          return;
+        }
+        const a = document.createElement("a");
+        if (data.contentBase64) {
+          a.href = "data:" + (data.mimeType || "application/octet-stream") + ";base64," + data.contentBase64;
+        } else {
+          const blob = new Blob([data.noteText || ""], { type: "text/plain" });
+          a.href = URL.createObjectURL(blob);
+        }
+        a.download = data.name || "vault_file";
+        a.click();
+      }
+
+      function updateDownloadSelectedButton() {
+        const count = selectedDownloadIds.size;
+        if (count > 0) {
+          downloadSelectedBtn.textContent = "Download Selected (" + count + ")";
+          downloadSelectedBtn.classList.remove("hidden");
+        } else {
+          downloadSelectedBtn.classList.add("hidden");
+        }
+      }
+
+      function renderSyncedFiles() {
+        const q = (vaultSearchInput.value || "").trim().toLowerCase();
+        fileList.replaceChildren();
+
+        const filtered = syncedDocs.filter((entry) => {
+          if (!q) return true;
+          const d = entry.data;
+          return (d.name || "").toLowerCase().includes(q) ||
+            (d.folder || "").toLowerCase().includes(q) ||
+            (d.sourceDeviceName || "").toLowerCase().includes(q);
+        });
+
+        if (filtered.length === 0) {
+          const emptyP = document.createElement("p");
+          emptyP.className = "meta";
+          emptyP.textContent = syncedDocs.length === 0 ? "No files saved yet. Load a folder/files above and tick only what you want to save." : "No synced files match your search.";
+          fileList.appendChild(emptyP);
+          updateDownloadSelectedButton();
+          return;
+        }
+
+        filtered.forEach((entry) => {
+          const data = entry.data;
+          const isChecked = selectedDownloadIds.has(entry.id);
+          const row = document.createElement("div");
+          row.className = "file-item" + (isChecked ? " selected" : "");
+
+          const label = document.createElement("label");
+          label.className = "file-label";
+
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = isChecked;
+          cb.onchange = () => {
+            if (cb.checked) selectedDownloadIds.add(entry.id);
+            else selectedDownloadIds.delete(entry.id);
+            row.className = "file-item" + (cb.checked ? " selected" : "");
+            updateDownloadSelectedButton();
+          };
+
+          const left = document.createElement("div");
+          left.className = "file-info";
+          const title = document.createElement("div");
+          title.className = "file-name";
+          title.textContent = data.name || "Untitled";
+          const meta = document.createElement("div");
+          meta.className = "meta";
+          const storageLabel = data.storageProvider === "GOOGLE_DRIVE" ? "Google Drive" : "Cloud Vault";
+          const sizeStr = typeof data.sizeBytes === "number" ? " • " + formatSize(data.sizeBytes) : "";
+          meta.textContent = (data.folder || "Personal") + " • " + (data.sourceDeviceName || "Device") + sizeStr + " • " + storageLabel;
+          left.appendChild(title);
+          left.appendChild(meta);
+
+          label.appendChild(cb);
+          label.appendChild(left);
+
+          const dlBtn = document.createElement("button");
+          dlBtn.type = "button";
+          dlBtn.className = "sec sm";
+          dlBtn.textContent = "Download";
+          dlBtn.onclick = async () => {
+            dlBtn.textContent = "Saving…";
+            dlBtn.disabled = true;
+            try {
+              await downloadVaultItem(data);
+            } catch (err) {
+              uploadMsg.textContent = err && err.message ? err.message : String(err);
+            } finally {
+              dlBtn.textContent = "Download";
+              dlBtn.disabled = false;
+            }
+          };
+
+          row.appendChild(label);
+          row.appendChild(dlBtn);
+          fileList.appendChild(row);
+        });
+
+        updateDownloadSelectedButton();
+      }
+
+      vaultSearchInput.oninput = () => renderSyncedFiles();
+
+      downloadSelectedBtn.onclick = async () => {
+        const toDownload = syncedDocs.filter((entry) => selectedDownloadIds.has(entry.id));
+        if (toDownload.length === 0) return;
+        downloadSelectedBtn.disabled = true;
+        let done = 0;
+        for (const entry of toDownload) {
+          downloadSelectedBtn.textContent = "Downloading " + (done + 1) + "/" + toDownload.length + "…";
+          try {
+            await downloadVaultItem(entry.data);
+            done++;
+          } catch (err) {
+            uploadMsg.textContent = err && err.message ? err.message : String(err);
+            break;
+          }
+        }
+        selectedDownloadIds.clear();
+        downloadSelectedBtn.disabled = false;
+        renderSyncedFiles();
+      };
+
       function stopListeners() {
         if (unsubFiles) { unsubFiles(); unsubFiles = null; }
         if (unsubDevice) { unsubDevice(); unsubDevice = null; }
@@ -379,72 +846,16 @@
         if (unsubFiles) return;
         const colRef = collection(db, "users", uid, "files");
         unsubFiles = onSnapshot(colRef, (snap) => {
-          fileList.replaceChildren();
-          if (snap.empty) {
-            const emptyP = document.createElement("p");
-            emptyP.className = "meta";
-            emptyP.textContent = "No files synced yet.";
-            fileList.appendChild(emptyP);
-            return;
-          }
+          syncedDocs = [];
           snap.forEach((docSnap) => {
-            const data = docSnap.data();
-            const row = document.createElement("div");
-            row.className = "file-item";
-
-            const left = document.createElement("div");
-            const title = document.createElement("div");
-            title.textContent = data.name || "Untitled";
-            const meta = document.createElement("div");
-            meta.className = "meta";
-            const storageLabel = data.storageProvider === "GOOGLE_DRIVE" ? "Google Drive" : "Cloud Vault";
-            meta.textContent = (data.folder || "Personal") + " • " + (data.sourceDeviceName || "Device") + " • " + storageLabel;
-            left.appendChild(title);
-            left.appendChild(meta);
-
-            const dlBtn = document.createElement("button");
-            dlBtn.className = "sec";
-            dlBtn.textContent = "Download";
-            dlBtn.onclick = async () => {
-              if (data.storageProvider === "GOOGLE_DRIVE" && data.driveFileId) {
-                if (!driveAccessToken) {
-                  uploadMsg.textContent = "Click 'Reconnect Google Drive' at the top to download Drive files.";
-                  return;
-                }
-                dlBtn.textContent = "Downloading…";
-                try {
-                  const resp = await fetch(
-                    "https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(data.driveFileId) + "?alt=media",
-                    { headers: { Authorization: "Bearer " + driveAccessToken } }
-                  );
-                  if (!resp.ok) throw new Error("Drive download failed (" + resp.status + ")");
-                  const blob = await resp.blob();
-                  const a = document.createElement("a");
-                  a.href = URL.createObjectURL(blob);
-                  a.download = data.name || "vault_file";
-                  a.click();
-                } catch (err) {
-                  uploadMsg.textContent = err.message;
-                } finally {
-                  dlBtn.textContent = "Download";
-                }
-                return;
-              }
-              const a = document.createElement("a");
-              if (data.contentBase64) {
-                a.href = "data:" + (data.mimeType || "application/octet-stream") + ";base64," + data.contentBase64;
-              } else {
-                const blob = new Blob([data.noteText || ""], { type: "text/plain" });
-                a.href = URL.createObjectURL(blob);
-              }
-              a.download = data.name || "vault_file";
-              a.click();
-            };
-
-            row.appendChild(left);
-            row.appendChild(dlBtn);
-            fileList.appendChild(row);
+            syncedDocs.push({ id: docSnap.id, data: docSnap.data() });
           });
+          // Prune stale download selections
+          const validIds = new Set(syncedDocs.map((x) => x.id));
+          for (const id of Array.from(selectedDownloadIds)) {
+            if (!validIds.has(id)) selectedDownloadIds.delete(id);
+          }
+          renderSyncedFiles();
         });
       }
 
@@ -595,86 +1006,113 @@
 
       uploadBtn.onclick = async () => {
         const user = auth.currentUser;
-        const input = document.getElementById("fileInput");
-        if (!user || !connectedDeviceId || !input.files || !input.files[0]) {
-          uploadMsg.textContent = "Choose a file first.";
+        if (!user || !connectedDeviceId || isUploading) return;
+
+        const chosen = stagedItems.filter((item) => item.checked);
+        if (chosen.length === 0) {
+          uploadMsg.textContent = "Tick at least 1 file to save.";
           return;
         }
-        const file = input.files[0];
+
+        const uncheckedCount = stagedItems.length - chosen.length;
         const folder = document.getElementById("folderSelect").value;
-        const mime = file.type || "application/octet-stream";
-        const cat = mime.includes("pdf") ? "PDF" : mime.startsWith("image/") ? "IMAGE" : "DOCUMENT";
+        const pcName = (deviceNameInput.value || "My PC").slice(0, 80);
 
-        if (driveAccessToken) {
-          if (file.size > 26214400) {
-            uploadMsg.textContent = "File exceeds 25 MB upload limit.";
-            return;
-          }
-          uploadMsg.textContent = "Uploading '" + file.name + "' to your Google Drive SyncVault folder…";
+        isUploading = true;
+        uploadProgressWrap.classList.remove("hidden");
+        uploadProgressBar.style.width = "0%";
+        renderStagedList();
+
+        let savedCount = 0;
+        let failedCount = 0;
+        const savedIds = new Set();
+
+        for (let i = 0; i < chosen.length; i++) {
+          const item = chosen[i];
+          const file = item.file;
+          const mime = file.type || "application/octet-stream";
+          const cat = mime.includes("pdf") ? "PDF" : mime.startsWith("image/") ? "IMAGE" : "DOCUMENT";
+
+          uploadMsg.textContent = "Saving " + (i + 1) + " of " + chosen.length + ": " + file.name + "…";
+          uploadProgressBar.style.width = Math.round(((i + 0.25) / chosen.length) * 100) + "%";
+
           try {
-            const uploaded = await uploadToGoogleDrive(file, folder);
-            const payload = {
-              userId: user.uid,
-              name: file.name.slice(0, 160),
-              folder: folder,
-              category: cat,
-              mimeType: mime.slice(0, 120),
-              sizeBytes: file.size,
-              storageProvider: "GOOGLE_DRIVE",
-              driveFileId: uploaded.id,
-              sourceDeviceId: connectedDeviceId,
-              sourceDeviceName: (deviceNameInput.value || "My PC").slice(0, 80),
-              sourcePlatform: "PC",
-              pinned: false,
-              sensitive: true,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp()
-            };
-            if (uploaded.webViewLink && uploaded.webViewLink.startsWith("https://")) {
-              payload.driveWebViewLink = uploaded.webViewLink;
+            if (driveAccessToken) {
+              if (file.size > MAX_DRIVE_BYTES) {
+                failedCount++;
+                continue;
+              }
+              const uploaded = await uploadToGoogleDrive(file, folder);
+              const payload = {
+                userId: user.uid,
+                name: file.name.slice(0, 160),
+                folder: folder,
+                category: cat,
+                mimeType: mime.slice(0, 120),
+                sizeBytes: file.size,
+                storageProvider: "GOOGLE_DRIVE",
+                driveFileId: uploaded.id,
+                sourceDeviceId: connectedDeviceId,
+                sourceDeviceName: pcName,
+                sourcePlatform: "PC",
+                pinned: false,
+                sensitive: true,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp()
+              };
+              if (uploaded.webViewLink && uploaded.webViewLink.startsWith("https://")) {
+                payload.driveWebViewLink = uploaded.webViewLink;
+              }
+              await addDoc(collection(db, "users", user.uid, "files"), payload);
+              savedCount++;
+              savedIds.add(item.id);
+            } else {
+              if (file.size > MAX_INLINE_BYTES) {
+                failedCount++;
+                continue;
+              }
+              const base64 = await readFileAsBase64(file);
+              await addDoc(collection(db, "users", user.uid, "files"), {
+                userId: user.uid,
+                name: file.name.slice(0, 160),
+                folder: folder,
+                category: cat,
+                mimeType: mime.slice(0, 120),
+                sizeBytes: file.size,
+                storageProvider: "FIRESTORE",
+                contentBase64: base64,
+                sourceDeviceId: connectedDeviceId,
+                sourceDeviceName: pcName,
+                sourcePlatform: "PC",
+                pinned: false,
+                sensitive: true,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp()
+              });
+              savedCount++;
+              savedIds.add(item.id);
             }
-            await addDoc(collection(db, "users", user.uid, "files"), payload);
-            uploadMsg.textContent = "Uploaded '" + file.name + "' to your Google Drive! Open it anytime on your phone.";
-            input.value = "";
           } catch (err) {
-            uploadMsg.textContent = "Drive upload failed: " + (err && err.message ? err.message : String(err));
+            failedCount++;
+            uploadMsg.textContent = "Error saving '" + file.name + "': " + (err && err.message ? err.message : String(err));
           }
-          return;
+
+          uploadProgressBar.style.width = Math.round(((i + 1) / chosen.length) * 100) + "%";
         }
 
-        if (file.size > 520000) {
-          uploadMsg.textContent = "Click 'Reconnect Google Drive' at the top to upload files larger than 520 KB (up to 25 MB).";
-          return;
+        stagedItems = stagedItems.filter((item) => !savedIds.has(item.id));
+        isUploading = false;
+        uploadProgressWrap.classList.add("hidden");
+        renderStagedList();
+
+        let summary = "Saved ONLY " + savedCount + " selected file(s) to " + folder + "!";
+        if (uncheckedCount > 0) {
+          summary += " (" + uncheckedCount + " unchecked file(s) were NOT saved.)";
         }
-        const reader = new FileReader();
-        reader.onload = async () => {
-          const resultStr = String(reader.result || "");
-          const base64 = resultStr.includes(",") ? resultStr.split(",")[1] : "";
-          try {
-            await addDoc(collection(db, "users", user.uid, "files"), {
-              userId: user.uid,
-              name: file.name.slice(0, 160),
-              folder: folder,
-              category: cat,
-              mimeType: mime.slice(0, 120),
-              sizeBytes: file.size,
-              storageProvider: "FIRESTORE",
-              contentBase64: base64,
-              sourceDeviceId: connectedDeviceId,
-              sourceDeviceName: (deviceNameInput.value || "My PC").slice(0, 80),
-              sourcePlatform: "PC",
-              pinned: false,
-              sensitive: true,
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp()
-            });
-            uploadMsg.textContent = "Uploaded " + file.name + " to SyncVault! Open it anytime on your phone.";
-            input.value = "";
-          } catch (err) {
-            uploadMsg.textContent = "Upload failed: " + (err && err.message ? err.message : String(err));
-          }
-        };
-        reader.readAsDataURL(file);
+        if (failedCount > 0) {
+          summary += " " + failedCount + " skipped due to size/network error.";
+        }
+        uploadMsg.textContent = summary;
       };
     }
   </script>

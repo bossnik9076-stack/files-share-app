@@ -4,11 +4,17 @@ import android.content.Context
 import android.net.Uri
 import android.util.Base64
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.FileCategory
+import com.example.ui.SelectiveSaveSheet
 import com.example.ui.theme.SyncVaultTheme
 import com.example.util.FileBridgeUtils
+import com.example.util.StagedLocalFile
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import org.json.JSONObject
@@ -24,7 +30,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34]) // Android 14
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi") // Android 14 standard phone viewport
 class ExampleRobolectricTest {
 
     @get:Rule
@@ -52,6 +58,40 @@ class ExampleRobolectricTest {
             }
         }
         composeRule.onNodeWithTag("firebase_setup_required_screen").assertIsDisplayed()
+    }
+
+    @Test
+    fun android14SelectiveSaveSheetOnlySavesExplicitlyTickedFiles() {
+        val loaded = listOf(
+            StagedLocalFile("f1", Uri.parse("content://docs/1"), "AdmitCard.pdf", "SSC/AdmitCard.pdf", "application/pdf", 120_000L, FileCategory.PDF),
+            StagedLocalFile("f2", Uri.parse("content://docs/2"), "RandomScreenshot.png", "SSC/RandomScreenshot.png", "image/png", 80_000L, FileCategory.IMAGE),
+            StagedLocalFile("f3", Uri.parse("content://docs/3"), "UnusedBackup.pdf", "SSC/UnusedBackup.pdf", "application/pdf", 95_000L, FileCategory.PDF)
+        )
+        var savedSelection: List<StagedLocalFile> = emptyList()
+
+        composeRule.setContent {
+            SyncVaultTheme {
+                SelectiveSaveSheet(
+                    sourceTitle = "Folder Files (3)",
+                    files = loaded,
+                    defaultChecked = false,
+                    driveConnected = true,
+                    isSaving = false,
+                    onConfirmSave = { chosen, _, _, _ -> savedSelection = chosen },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        // Starts with ZERO files ticked so no unwanted files can be saved
+        composeRule.onNodeWithTag("confirm_selective_save_button").assertIsNotEnabled()
+
+        // Tick ONLY AdmitCard.pdf and click Save Selected
+        composeRule.onNodeWithTag("staged_file_row_f1").performClick()
+        composeRule.onNodeWithTag("confirm_selective_save_button").assertIsEnabled().performClick()
+
+        assertEquals(1, savedSelection.size)
+        assertEquals("AdmitCard.pdf", savedSelection.first().name)
     }
 
     @Test

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderShared
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
@@ -79,6 +80,7 @@ import com.example.drive.DriveAuthManager
 import com.example.drive.DriveAuthOutcome
 import com.example.util.FileBridgeUtils
 import com.example.util.PreparedUpload
+import com.example.util.StagedLocalFile
 import com.example.viewmodel.SensitiveAction
 import com.example.viewmodel.VaultNavTab
 import com.example.viewmodel.VaultViewModel
@@ -111,10 +113,15 @@ fun VaultHomeScreen(
     val driveBusy by viewModel.driveBusy.collectAsStateWithLifecycle()
     val driveConnected by viewModel.driveConnected.collectAsStateWithLifecycle()
     val driveQuota by viewModel.driveQuota.collectAsStateWithLifecycle()
+    val batchUploadProgress by viewModel.batchUploadProgress.collectAsStateWithLifecycle()
     val verificationError by viewModel.verificationError.collectAsStateWithLifecycle()
 
     var showFabMenu by remember { mutableStateOf(false) }
     var pendingUpload by remember { mutableStateOf<PreparedUpload?>(null) }
+    var stagedBatchTitle by remember { mutableStateOf("Select Files to Save") }
+    var stagedBatchFiles by remember { mutableStateOf<List<StagedLocalFile>>(emptyList()) }
+    var stagedDefaultChecked by remember { mutableStateOf(false) }
+    var isScanningFolder by remember { mutableStateOf(false) }
     var showCreateNoteDialog by remember { mutableStateOf(false) }
     var filePendingSave by remember { mutableStateOf<VaultFile?>(null) }
 
@@ -174,28 +181,66 @@ fun VaultHomeScreen(
         viewModel.selectTab(VaultNavTab.VAULT)
     }
 
-    // Zero-permission SAF document picker
-    val openDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
+    // Zero-permission SAF Folder Browser: loads folder list locally with ALL files UNCHECKED
+    val openFolderTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
             scope.launch {
-                FileBridgeUtils.readPickedUri(context, uri, useGoogleDrive = driveConnected)
-                    .onSuccess { prepared -> pendingUpload = prepared }
-                    .onFailure { err -> viewModel.showMessage(err.localizedMessage ?: "Unable to read file.") }
+                isScanningFolder = true
+                val scanned = FileBridgeUtils.scanDocumentTree(context, treeUri)
+                isScanningFolder = false
+                if (scanned.isEmpty()) {
+                    viewModel.showMessage("No files found in the selected folder.")
+                } else {
+                    stagedBatchTitle = "Folder Files (${scanned.size}) — Tick What to Save"
+                    stagedDefaultChecked = false
+                    stagedBatchFiles = scanned
+                }
             }
         }
     }
 
-    // Zero-permission Android Photo Picker
-    val pickPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
+    // Zero-permission SAF multi-document picker
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
-                FileBridgeUtils.readPickedUri(context, uri, useGoogleDrive = driveConnected)
-                    .onSuccess { prepared -> pendingUpload = prepared }
-                    .onFailure { err -> viewModel.showMessage(err.localizedMessage ?: "Unable to read photo.") }
+                if (uris.size == 1) {
+                    FileBridgeUtils.readPickedUri(context, uris.first(), useGoogleDrive = driveConnected)
+                        .onSuccess { prepared -> pendingUpload = prepared }
+                        .onFailure { err -> viewModel.showMessage(err.localizedMessage ?: "Unable to read file.") }
+                } else {
+                    val inspected = FileBridgeUtils.inspectPickedUris(context, uris)
+                    if (inspected.isNotEmpty()) {
+                        stagedBatchTitle = "Confirm Selected Files (${inspected.size})"
+                        stagedDefaultChecked = true
+                        stagedBatchFiles = inspected
+                    }
+                }
+            }
+        }
+    }
+
+    // Zero-permission Android Multi-Photo Picker
+    val pickPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(50)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                if (uris.size == 1) {
+                    FileBridgeUtils.readPickedUri(context, uris.first(), useGoogleDrive = driveConnected)
+                        .onSuccess { prepared -> pendingUpload = prepared }
+                        .onFailure { err -> viewModel.showMessage(err.localizedMessage ?: "Unable to read photo.") }
+                } else {
+                    val inspected = FileBridgeUtils.inspectPickedUris(context, uris)
+                    if (inspected.isNotEmpty()) {
+                        stagedBatchTitle = "Confirm Selected Photos (${inspected.size})"
+                        stagedDefaultChecked = true
+                        stagedBatchFiles = inspected
+                    }
+                }
             }
         }
     }
@@ -394,6 +439,14 @@ fun VaultHomeScreen(
                             onDismissRequest = { showFabMenu = false }
                         ) {
                             DropdownMenuItem(
+                                text = { Text("Load Folder (Tick & Save)") },
+                                leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
+                                onClick = {
+                                    showFabMenu = false
+                                    openFolderTreeLauncher.launch(null)
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.upload_file)) },
                                 leadingIcon = { Icon(Icons.Filled.UploadFile, contentDescription = null) },
                                 onClick = {
@@ -457,8 +510,26 @@ fun VaultHomeScreen(
                         .weight(1f)
                         .fillMaxHeight()
                 ) {
-                    if (isBusy || driveBusy) {
+                    if (isBusy || driveBusy || isScanningFolder) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    val activeProgressText = when {
+                        isScanningFolder -> "Loading folder file list locally (nothing is uploaded yet)…"
+                        batchUploadProgress != null -> batchUploadProgress
+                        else -> null
+                    }
+                    if (activeProgressText != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = activeProgressText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
                     }
 
                     if (pendingApprovalCount > 0 && selectedTab != VaultNavTab.DEVICES) {
@@ -506,6 +577,7 @@ fun VaultHomeScreen(
                                 onSearchChange = viewModel::updateSearchQuery,
                                 onSelectFolder = viewModel::selectFolder,
                                 onSelectSourceFilter = viewModel::selectSourceFilter,
+                                onBrowseFolder = { openFolderTreeLauncher.launch(null) },
                                 onPickDocument = { openDocumentLauncher.launch(arrayOf("*/*")) },
                                 onPickPhoto = {
                                     pickPhotoLauncher.launch(
@@ -572,6 +644,29 @@ fun VaultHomeScreen(
                 }
             }
         }
+    }
+
+    if (stagedBatchFiles.isNotEmpty()) {
+        SelectiveSaveSheet(
+            sourceTitle = stagedBatchTitle,
+            files = stagedBatchFiles,
+            defaultChecked = stagedDefaultChecked,
+            driveConnected = driveConnected,
+            isSaving = isBusy || driveBusy,
+            onConfirmSave = { chosen, folder, sensitive, pinned ->
+                val totalLoaded = stagedBatchFiles.size
+                stagedBatchFiles = emptyList()
+                viewModel.uploadSelectedBatch(
+                    context = context,
+                    selectedFiles = chosen,
+                    totalLoadedCount = totalLoaded,
+                    folder = folder,
+                    sensitive = sensitive,
+                    pinned = pinned
+                )
+            },
+            onDismiss = { stagedBatchFiles = emptyList() }
+        )
     }
 
     if (pendingUpload != null) {

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Lock
@@ -101,6 +102,7 @@ fun VaultTab(
     onSearchChange: (String) -> Unit,
     onSelectFolder: (String) -> Unit,
     onSelectSourceFilter: (String) -> Unit,
+    onBrowseFolder: () -> Unit,
     onPickDocument: () -> Unit,
     onPickPhoto: () -> Unit,
     onCreateNoteClick: () -> Unit,
@@ -410,6 +412,7 @@ fun VaultTab(
                     item(key = "empty_state") {
                         EmptyVaultCard(
                             hasAnyFiles = allFiles.isNotEmpty(),
+                            onBrowseFolder = onBrowseFolder,
                             onPickDocument = onPickDocument,
                             onPickPhoto = onPickPhoto,
                             onCreateNoteClick = onCreateNoteClick
@@ -669,6 +672,7 @@ private fun VaultFileCard(
 @Composable
 private fun EmptyVaultCard(
     hasAnyFiles: Boolean,
+    onBrowseFolder: () -> Unit,
     onPickDocument: () -> Unit,
     onPickPhoto: () -> Unit,
     onCreateNoteClick: () -> Unit
@@ -712,11 +716,25 @@ private fun EmptyVaultCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (!hasAnyFiles) {
+                Button(
+                    onClick = onBrowseFolder,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("empty_browse_folder_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FolderOpen,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Load Phone Folder (Tick & Save)")
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Button(
+                    OutlinedButton(
                         onClick = onPickDocument,
                         modifier = Modifier
                             .weight(1f)
@@ -728,7 +746,7 @@ private fun EmptyVaultCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Upload File")
+                        Text("Pick Files")
                     }
                     OutlinedButton(
                         onClick = onPickPhoto,
@@ -742,7 +760,7 @@ private fun EmptyVaultCard(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Photo")
+                        Text("Photos")
                     }
                 }
                 TextButton(

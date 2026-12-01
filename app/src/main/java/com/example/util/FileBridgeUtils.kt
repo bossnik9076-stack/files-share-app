@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.core.content.FileProvider
@@ -35,12 +36,137 @@ data class PreparedUpload(
     val targetGoogleDrive: Boolean = false
 )
 
+data class StagedLocalFile(
+    val id: String,
+    val uri: Uri,
+    val name: String,
+    val relativePath: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val category: FileCategory
+)
+
 object FileBridgeUtils {
-    private const val MAX_RAW_BYTES = 520_000
-    private const val MAX_DRIVE_RAW_BYTES = 25 * 1024 * 1024 // 25 MB for Google Drive uploads
+    const val MAX_RAW_BYTES = 520_000
+    const val MAX_DRIVE_RAW_BYTES = 25 * 1024 * 1024 // 25 MB for Google Drive uploads
     private const val MAX_IMAGE_DIMENSION = 1440
     private const val PORTAL_PREFS_NAME = "syncvault_pc_portal_prefs"
     private const val KEY_PORTAL_BASE_URL = "portal_base_url"
+
+    /**
+     * Scans metadata (name, size, MIME type) for multiple picked URIs locally WITHOUT
+     * reading bytes or uploading anything, so the user can review and tick ONLY what to save.
+     */
+    suspend fun inspectPickedUris(
+        context: Context,
+        uris: List<Uri>
+    ): List<StagedLocalFile> = withContext(Dispatchers.IO) {
+        val result = mutableListOf<StagedLocalFile>()
+        uris.forEachIndexed { idx, uri ->
+            val resolver = context.contentResolver
+            val mimeType = resolver.getType(uri) ?: "application/octet-stream"
+            val (displayName, sizeBytes) = queryNameAndSize(context, uri)
+            val safeName = (displayName ?: "file_${idx + 1}").take(160)
+            result.add(
+                StagedLocalFile(
+                    id = "picked_${idx}_${uri.toString().hashCode()}",
+                    uri = uri,
+                    name = safeName,
+                    relativePath = safeName,
+                    mimeType = mimeType,
+                    sizeBytes = sizeBytes.coerceAtLeast(0L),
+                    category = detectCategory(mimeType, safeName)
+                )
+            )
+        }
+        result
+    }
+
+    /**
+     * Scans a zero-permission SAF folder (OpenDocumentTree) locally for file metadata ONLY
+     * (up to 2 levels deep, max 250 files) so the user sees the folder contents and ticks
+     * ONLY the exact files they want saved & synced.
+     */
+    suspend fun scanDocumentTree(
+        context: Context,
+        treeUri: Uri,
+        maxFiles: Int = 250
+    ): List<StagedLocalFile> = withContext(Dispatchers.IO) {
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull()
+            ?: return@withContext emptyList()
+        val found = mutableListOf<StagedLocalFile>()
+
+        fun scanLevel(parentDocId: String, prefix: String, depth: Int) {
+            if (found.size >= maxFiles || depth > 2) return
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE
+            )
+            runCatching {
+                context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                    while (cursor.moveToNext() && found.size < maxFiles) {
+                        val docId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                        val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null).orEmpty()
+                        if (name.isBlank() || name.startsWith(".")) continue
+                        val mime = (if (mimeIdx >= 0) cursor.getString(mimeIdx) else null)
+                            ?: "application/octet-stream"
+                        val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else 0L
+
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            val nextPrefix = if (prefix.isBlank()) name else "$prefix/$name"
+                            scanLevel(docId, nextPrefix, depth + 1)
+                        } else {
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            val relPath = if (prefix.isBlank()) name else "$prefix/$name"
+                            found.add(
+                                StagedLocalFile(
+                                    id = "tree_${found.size}_${docId.hashCode()}",
+                                    uri = docUri,
+                                    name = name.take(160),
+                                    relativePath = relPath,
+                                    mimeType = mime,
+                                    sizeBytes = size.coerceAtLeast(0L),
+                                    category = detectCategory(mime, name)
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        scanLevel(rootDocId, "", 0)
+        found.sortedBy { it.name.lowercase(Locale.US) }
+    }
+
+    private fun queryNameAndSize(context: Context, uri: Uri): Pair<String?, Long> {
+        var name: String? = null
+        var size = 0L
+        runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) name = cursor.getString(nameIdx)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
+                }
+            }
+        }
+        return (name ?: uri.lastPathSegment?.substringAfterLast('/')) to size
+    }
 
     suspend fun readPickedUri(
         context: Context,

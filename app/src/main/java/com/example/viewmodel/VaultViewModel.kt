@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -14,7 +15,9 @@ import com.example.data.VaultRepository
 import com.example.drive.DriveStorageQuota
 import com.example.drive.GoogleDriveService
 import com.example.security.TwoStepCrypto
+import com.example.util.FileBridgeUtils
 import com.example.util.PreparedUpload
+import com.example.util.StagedLocalFile
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -156,6 +159,9 @@ class VaultViewModel(
 
     private val _driveBusy = MutableStateFlow(false)
     val driveBusy: StateFlow<Boolean> = _driveBusy.asStateFlow()
+
+    private val _batchUploadProgress = MutableStateFlow<String?>(null)
+    val batchUploadProgress: StateFlow<String?> = _batchUploadProgress.asStateFlow()
 
     init {
         registerPhoneDevice()
@@ -576,6 +582,125 @@ class VaultViewModel(
         }
     }
 
+    /**
+     * Reads and saves ONLY the files explicitly ticked by the user in SelectiveSaveSheet.
+     * Unchecked files are never read or uploaded.
+     */
+    fun uploadSelectedBatch(
+        context: Context,
+        selectedFiles: List<StagedLocalFile>,
+        totalLoadedCount: Int,
+        folder: String,
+        sensitive: Boolean,
+        pinned: Boolean
+    ) {
+        if (selectedFiles.isEmpty()) {
+            _statusBanner.value = "Tick at least 1 file to save."
+            return
+        }
+        val appContext = context.applicationContext
+        val untickedCount = (totalLoadedCount - selectedFiles.size).coerceAtLeast(0)
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            var savedCount = 0
+            var skippedCount = 0
+            val useDrive = _driveConnected.value
+            val token = _driveAccessToken.value
+
+            try {
+                selectedFiles.forEachIndexed { idx, staged ->
+                    _batchUploadProgress.value = "Saving ${idx + 1} of ${selectedFiles.size}: ${staged.name}"
+                    val prepared = FileBridgeUtils.readPickedUri(
+                        context = appContext,
+                        uri = staged.uri,
+                        useGoogleDrive = useDrive && !token.isNullOrBlank()
+                    ).getOrElse {
+                        skippedCount++
+                        return@forEachIndexed
+                    }
+
+                    if (prepared.targetGoogleDrive && prepared.rawBytes != null && !token.isNullOrBlank()) {
+                        _driveBusy.value = true
+                        val driveResult = GoogleDriveService.uploadFile(
+                            accessToken = token,
+                            fileName = prepared.name,
+                            mimeType = prepared.mimeType,
+                            bytes = prepared.rawBytes,
+                            subfolderName = folder
+                        ).getOrElse {
+                            _driveBusy.value = false
+                            skippedCount++
+                            return@forEachIndexed
+                        }
+                        _driveBusy.value = false
+
+                        val indexed = repository.uploadVaultFile(
+                            userId = currentUserId,
+                            name = prepared.name,
+                            folder = folder,
+                            category = prepared.category,
+                            mimeType = prepared.mimeType,
+                            sizeBytes = driveResult.sizeBytes,
+                            contentBase64 = null,
+                            noteText = null,
+                            sourceDeviceId = currentDeviceId,
+                            sourceDeviceName = currentDeviceName,
+                            sourcePlatform = "PHONE",
+                            pinned = pinned,
+                            sensitive = sensitive,
+                            storageProvider = "GOOGLE_DRIVE",
+                            driveFileId = driveResult.fileId,
+                            driveWebViewLink = driveResult.webViewLink
+                        )
+                        if (indexed.isSuccess) savedCount++ else skippedCount++
+                    } else {
+                        val stored = repository.uploadVaultFile(
+                            userId = currentUserId,
+                            name = prepared.name,
+                            folder = folder,
+                            category = prepared.category,
+                            mimeType = prepared.mimeType,
+                            sizeBytes = prepared.sizeBytes,
+                            contentBase64 = prepared.contentBase64,
+                            noteText = prepared.noteText,
+                            sourceDeviceId = currentDeviceId,
+                            sourceDeviceName = currentDeviceName,
+                            sourcePlatform = "PHONE",
+                            pinned = pinned,
+                            sensitive = sensitive,
+                            storageProvider = "FIRESTORE"
+                        )
+                        if (stored.isSuccess) savedCount++ else skippedCount++
+                    }
+                }
+
+                if (savedCount > 0) {
+                    if (useDrive && !token.isNullOrBlank()) {
+                        refreshDriveQuota(token)
+                    }
+                    repository.logAuditEvent(
+                        userId = currentUserId,
+                        eventType = "FILE_UPLOAD",
+                        summary = "Saved $savedCount selected file(s) to $folder",
+                        deviceName = currentDeviceName,
+                        severity = "SUCCESS"
+                    )
+                }
+
+                _statusBanner.value = buildString {
+                    append("Saved ONLY $savedCount selected file(s) to $folder!")
+                    if (untickedCount > 0) append(" ($untickedCount unticked not saved.)")
+                    if (skippedCount > 0) append(" $skippedCount skipped (size/read error).")
+                }
+            } finally {
+                _batchUploadProgress.value = null
+                _driveBusy.value = false
+                _isBusy.value = false
+            }
+        }
+    }
+
     fun createQuickNote(
         title: String,
         content: String,
@@ -720,7 +845,7 @@ class VaultViewModel(
             )
             _isBusy.value = false
             result.onSuccess {
-                _statusBanner.value = "PC '$pcName' paired with code $code. Export the PC Portal to connect!"
+                _statusBanner.value = "PC '$pcName' paired with code $code. Copy or share the Chrome link to connect!"
                 repository.logAuditEvent(
                     userId = currentUserId,
                     eventType = "DEVICE_LINKED",

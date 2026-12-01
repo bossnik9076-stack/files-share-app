@@ -1,0 +1,182 @@
+name: Build SyncVault APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-syncvault-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build & Verify SyncVault APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          if [ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Restore & verify debug signing keystore
+        run: |
+          if [ -f debug.keystore.base64 ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+            echo "Restored debug.keystore from debug.keystore.base64."
+          elif [ ! -f debug.keystore ]; then
+            echo "::warning::debug.keystore.base64 not found; generating fallback debug.keystore (SHA-1 may differ from Firebase OAuth client)."
+            keytool -genkey -v -keystore debug.keystore \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          SHA1_LINE=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA1:")
+          echo "Signing keystore ${SHA1_LINE}"
+
+      - name: Restore & strictly validate app/google-services.json
+        env:
+          SECRET_PRIMARY: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          SECRET_ALT_1: ${{ secrets.GOOGLE_SERVICES }}
+          SECRET_ALT_2: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+          VAR_PRIMARY: ${{ vars.GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import re
+          import sys
+
+          target_path = "app/google-services.json"
+          expected_pkg = "com.aistudio.syncvault.krmxvp"
+
+          raw = (
+              os.environ.get("SECRET_PRIMARY")
+              or os.environ.get("SECRET_ALT_1")
+              or os.environ.get("SECRET_ALT_2")
+              or os.environ.get("VAR_PRIMARY")
+              or ""
+          ).strip()
+
+          if not raw and os.path.isfile(target_path):
+              with open(target_path, "r", encoding="utf-8-sig") as f:
+                  raw = f.read().strip()
+              print("Found existing app/google-services.json in repository.")
+
+          if not raw:
+              print("::error::GOOGLE_SERVICES_JSON secret is missing! Go to GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret -> Name: GOOGLE_SERVICES_JSON, paste your full app/google-services.json content, then re-run this workflow.")
+              sys.exit(1)
+
+          # Strip accidental BOM or markdown code fences if pasted from chat/editor
+          raw = raw.lstrip("\ufeff").strip()
+          raw = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
+          raw = re.sub(r"\s*```$", "", raw).strip()
+
+          data = None
+          try:
+              data = json.loads(raw)
+          except json.JSONDecodeError:
+              # Try Base64 decoding (tolerant of whitespace and missing padding)
+              compact = re.sub(r"\s+", "", raw)
+              pad = (-len(compact)) % 4
+              try:
+                  decoded = base64.b64decode(compact + ("=" * pad)).decode("utf-8-sig").strip()
+                  data = json.loads(decoded)
+              except Exception as exc:
+                  print(f"::error::GOOGLE_SERVICES_JSON secret is neither valid JSON nor Base64-encoded JSON: {exc}")
+                  sys.exit(1)
+
+          project_id = (data.get("project_info") or {}).get("project_id", "")
+          if not project_id or project_id == "remixed-project-id":
+              print(f"::error::Invalid project_id in google-services.json: '{project_id}'")
+              sys.exit(1)
+
+          clients = data.get("client") or []
+          matched_client = None
+          for c in clients:
+              pkg = ((c.get("client_info") or {}).get("android_client_info") or {}).get("package_name")
+              if pkg == expected_pkg:
+                  matched_client = c
+                  break
+
+          if not matched_client:
+              found_pkgs = [
+                  ((c.get("client_info") or {}).get("android_client_info") or {}).get("package_name")
+                  for c in clients
+              ]
+              print(f"::error::google-services.json does not contain package '{expected_pkg}'. Found: {found_pkgs}")
+              sys.exit(1)
+
+          app_id = (matched_client.get("client_info") or {}).get("mobilesdk_app_id", "")
+          api_keys = matched_client.get("api_key") or []
+          oauth_clients = matched_client.get("oauth_client") or []
+          has_web_client = any(o.get("client_type") == 3 and o.get("client_id") for o in oauth_clients)
+
+          if not app_id or not api_keys or not api_keys[0].get("current_key"):
+              print("::error::google-services.json is missing mobilesdk_app_id or api_key.")
+              sys.exit(1)
+
+          if not has_web_client:
+              print("::error::google-services.json is missing a Web OAuth client (client_type: 3) needed for Google Sign-In.")
+              sys.exit(1)
+
+          with open(target_path, "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+
+          print(f"Validated and wrote {target_path} for project '{project_id}' and package '{expected_pkg}'.")
+          PY
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.3.1'
+          cache-provider: basic
+
+      - name: Build Verified Debug APK
+        run: |
+          rm -rf app/build/generated/res/processDebugGoogleServices
+          PORTAL_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+          gradle :app:assembleDebug --no-daemon -PPC_PORTAL_BASE_URL="${PORTAL_URL}"
+
+      - name: Verify Firebase config compiled into APK
+        run: |
+          VALUES_XML="app/build/generated/res/processDebugGoogleServices/values/values.xml"
+          if [ ! -f "$VALUES_XML" ]; then
+            echo "::error::Missing generated Google Services values.xml — Firebase config was NOT compiled into the APK!"
+            exit 1
+          fi
+          grep -q 'name="google_app_id"' "$VALUES_XML" || { echo "::error::google_app_id missing from compiled resources!"; exit 1; }
+          grep -q 'name="google_api_key"' "$VALUES_XML" || { echo "::error::google_api_key missing from compiled resources!"; exit 1; }
+          grep -q 'name="default_web_client_id"' "$VALUES_XML" || { echo "::error::default_web_client_id missing from compiled resources!"; exit 1; }
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$APK_PATH" ]; then
+            echo "::error::APK file missing or empty at $APK_PATH"
+            exit 1
+          fi
+          cp "$APK_PATH" app/build/outputs/apk/debug/SyncVault.apk
+          echo "Verified Firebase resources (google_app_id, google_api_key, default_web_client_id) compiled into SyncVault.apk."
+
+      - name: Upload Verified SyncVault APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: SyncVault-APK
+          path: app/build/outputs/apk/debug/SyncVault.apk
+          retention-days: 30
+          if-no-files-found: error

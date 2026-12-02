@@ -40,21 +40,24 @@ jobs:
             base64 -d debug.keystore.base64 > debug.keystore
             echo "Restored debug.keystore from debug.keystore.base64."
           elif [ ! -f debug.keystore ]; then
-            echo "::warning::debug.keystore.base64 not found; generating fallback debug.keystore (SHA-1 may differ from Firebase OAuth client)."
+            echo "::warning::debug.keystore.base64 not found; generating fallback debug.keystore."
             keytool -genkey -v -keystore debug.keystore \
               -storepass android -alias androiddebugkey -keypass android \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          SHA1_LINE=$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -m1 "SHA1:")
-          echo "Signing keystore ${SHA1_LINE}"
+          keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep "SHA1:" || true
 
-      - name: Restore & strictly validate app/google-services.json
+      - name: Restore & validate app/google-services.json
         env:
-          SECRET_PRIMARY: ${{ secrets.GOOGLE_SERVICES_JSON }}
-          SECRET_ALT_1: ${{ secrets.GOOGLE_SERVICES }}
-          SECRET_ALT_2: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
-          VAR_PRIMARY: ${{ vars.GOOGLE_SERVICES_JSON }}
+          S_GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          S_GOOGLE_SERVICE_JSON: ${{ secrets.GOOGLE_SERVICE_JSON }}
+          S_GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES }}
+          S_GOOGLE_SERVICE: ${{ secrets.GOOGLE_SERVICE }}
+          S_FIREBASE_GOOGLE_SERVICES_JSON: ${{ secrets.FIREBASE_GOOGLE_SERVICES_JSON }}
+          S_FIREBASE_JSON: ${{ secrets.FIREBASE_JSON }}
+          V_GOOGLE_SERVICES_JSON: ${{ vars.GOOGLE_SERVICES_JSON }}
+          V_GOOGLE_SERVICE_JSON: ${{ vars.GOOGLE_SERVICE_JSON }}
         run: |
           python3 - <<'PY'
           import base64
@@ -65,46 +68,81 @@ jobs:
 
           target_path = "app/google-services.json"
           expected_pkg = "com.aistudio.syncvault.krmxvp"
+          summary_file = os.environ.get("GITHUB_STEP_SUMMARY")
 
-          raw = (
-              os.environ.get("SECRET_PRIMARY")
-              or os.environ.get("SECRET_ALT_1")
-              or os.environ.get("SECRET_ALT_2")
-              or os.environ.get("VAR_PRIMARY")
-              or ""
-          ).strip()
+          def write_summary(md):
+              if summary_file:
+                  with open(summary_file, "a", encoding="utf-8") as sf:
+                      sf.write(md + "\n")
+
+          candidates = [
+              ("secrets.GOOGLE_SERVICES_JSON", os.environ.get("S_GOOGLE_SERVICES_JSON", "")),
+              ("secrets.GOOGLE_SERVICE_JSON", os.environ.get("S_GOOGLE_SERVICE_JSON", "")),
+              ("secrets.GOOGLE_SERVICES", os.environ.get("S_GOOGLE_SERVICES", "")),
+              ("secrets.GOOGLE_SERVICE", os.environ.get("S_GOOGLE_SERVICE", "")),
+              ("secrets.FIREBASE_GOOGLE_SERVICES_JSON", os.environ.get("S_FIREBASE_GOOGLE_SERVICES_JSON", "")),
+              ("secrets.FIREBASE_JSON", os.environ.get("S_FIREBASE_JSON", "")),
+              ("vars.GOOGLE_SERVICES_JSON", os.environ.get("V_GOOGLE_SERVICES_JSON", "")),
+              ("vars.GOOGLE_SERVICE_JSON", os.environ.get("V_GOOGLE_SERVICE_JSON", "")),
+          ]
+
+          source_name = ""
+          raw = ""
+          for name, val in candidates:
+              if val and val.strip():
+                  source_name = name
+                  raw = val.strip()
+                  break
 
           if not raw and os.path.isfile(target_path):
               with open(target_path, "r", encoding="utf-8-sig") as f:
                   raw = f.read().strip()
-              print("Found existing app/google-services.json in repository.")
+              source_name = target_path
 
           if not raw:
-              print("::error::GOOGLE_SERVICES_JSON secret is missing! Go to GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret -> Name: GOOGLE_SERVICES_JSON, paste your full app/google-services.json content, then re-run this workflow.")
+              msg = (
+                  "GOOGLE_SERVICES_JSON secret was not found in GitHub Repository Secrets. "
+                  "Go to Settings -> Secrets and variables -> Actions -> Repository secrets -> "
+                  "New repository secret -> Name: GOOGLE_SERVICES_JSON -> paste your full app/google-services.json."
+              )
+              print(f"::error::{msg}")
+              write_summary("### APK Build Stopped: Missing `GOOGLE_SERVICES_JSON`\n" + msg)
               sys.exit(1)
 
-          # Strip accidental BOM or markdown code fences if pasted from chat/editor
-          raw = raw.lstrip("\ufeff").strip()
-          raw = re.sub(r"^```(?:json)?\s*", "", raw, flags=re.IGNORECASE)
-          raw = re.sub(r"\s*```$", "", raw).strip()
+          print(f"Loaded Firebase config candidate from: {source_name}")
+
+          # Clean common copy-paste artifacts (BOM, smart quotes, markdown fences, line-number prefixes)
+          cleaned = raw.lstrip("\ufeff").strip()
+          cleaned = cleaned.replace("\u201c", '"').replace("\u201d", '"').replace("\u2018", "'").replace("\u2019", "'")
+          cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+          cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+          if re.match(r"^\d+:\s*\{", cleaned):
+              cleaned = "\n".join(re.sub(r"^\s*\d+:\s?", "", line) for line in cleaned.splitlines())
 
           data = None
           try:
-              data = json.loads(raw)
+              data = json.loads(cleaned)
           except json.JSONDecodeError:
-              # Try Base64 decoding (tolerant of whitespace and missing padding)
-              compact = re.sub(r"\s+", "", raw)
+              compact = re.sub(r"\s+", "", cleaned)
               pad = (-len(compact)) % 4
               try:
                   decoded = base64.b64decode(compact + ("=" * pad)).decode("utf-8-sig").strip()
                   data = json.loads(decoded)
               except Exception as exc:
-                  print(f"::error::GOOGLE_SERVICES_JSON secret is neither valid JSON nor Base64-encoded JSON: {exc}")
+                  msg = f"The secret from {source_name} is not valid JSON or Base64 JSON: {exc}"
+                  print(f"::error::{msg}")
+                  write_summary("### APK Build Stopped: Invalid `GOOGLE_SERVICES_JSON`\n" + msg)
                   sys.exit(1)
 
           project_id = (data.get("project_info") or {}).get("project_id", "")
           if not project_id or project_id == "remixed-project-id":
-              print(f"::error::Invalid project_id in google-services.json: '{project_id}'")
+              msg = (
+                  f"Invalid Firebase Android config in {source_name}. "
+                  "Make sure you pasted app/google-services.json (which starts with \"project_info\"), "
+                  "NOT firebase-applet-config.json or a web snippet."
+              )
+              print(f"::error::{msg}")
+              write_summary("### APK Build Stopped: Wrong Firebase File\n" + msg)
               sys.exit(1)
 
           clients = data.get("client") or []
@@ -120,27 +158,46 @@ jobs:
                   ((c.get("client_info") or {}).get("android_client_info") or {}).get("package_name")
                   for c in clients
               ]
-              print(f"::error::google-services.json does not contain package '{expected_pkg}'. Found: {found_pkgs}")
+              msg = f"google-services.json does not contain package '{expected_pkg}'. Found: {found_pkgs}"
+              print(f"::error::{msg}")
+              write_summary("### APK Build Stopped: Package Mismatch\n" + msg)
               sys.exit(1)
 
           app_id = (matched_client.get("client_info") or {}).get("mobilesdk_app_id", "")
           api_keys = matched_client.get("api_key") or []
-          oauth_clients = matched_client.get("oauth_client") or []
-          has_web_client = any(o.get("client_type") == 3 and o.get("client_id") for o in oauth_clients)
-
           if not app_id or not api_keys or not api_keys[0].get("current_key"):
-              print("::error::google-services.json is missing mobilesdk_app_id or api_key.")
+              msg = "google-services.json is missing mobilesdk_app_id or api_key."
+              print(f"::error::{msg}")
+              write_summary("### APK Build Stopped: Incomplete Firebase Config\n" + msg)
               sys.exit(1)
 
+          # Ensure a Web OAuth client (client_type == 3) is present in oauth_client so default_web_client_id is generated
+          oauth_clients = matched_client.setdefault("oauth_client", [])
+          has_web_client = any(o.get("client_type") == 3 and o.get("client_id") for o in oauth_clients)
           if not has_web_client:
-              print("::error::google-services.json is missing a Web OAuth client (client_type: 3) needed for Google Sign-In.")
+              other_clients = (
+                  ((matched_client.get("services") or {}).get("appinvite_service") or {})
+                  .get("other_platform_oauth_client")
+                  or []
+              )
+              for oc in other_clients:
+                  if oc.get("client_type") == 3 and oc.get("client_id"):
+                      oauth_clients.append({"client_id": oc["client_id"], "client_type": 3})
+                      has_web_client = True
+                      break
+
+          if not has_web_client:
+              msg = "google-services.json is missing a Web OAuth client (client_type: 3). Copy app/google-services.json directly from AI Studio."
+              print(f"::error::{msg}")
+              write_summary("### APK Build Stopped: Missing Web OAuth Client\n" + msg)
               sys.exit(1)
 
           with open(target_path, "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2)
               f.write("\n")
 
-          print(f"Validated and wrote {target_path} for project '{project_id}' and package '{expected_pkg}'.")
+          print(f"Validated and wrote {target_path} from {source_name} for project '{project_id}'.")
+          write_summary(f"- Firebase config validated from `{source_name}` for project `{project_id}` (`{expected_pkg}`).")
           PY
 
       - name: Set up Gradle 9.3.1
@@ -153,9 +210,9 @@ jobs:
         run: |
           rm -rf app/build/generated/res/processDebugGoogleServices
           PORTAL_URL="https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
-          gradle :app:assembleDebug --no-daemon -PPC_PORTAL_BASE_URL="${PORTAL_URL}"
+          gradle :app:assembleDebug --no-daemon --no-build-cache -PPC_PORTAL_BASE_URL="${PORTAL_URL}"
 
-      - name: Verify Firebase config compiled into APK
+      - name: Verify Firebase resources inside APK
         run: |
           VALUES_XML="app/build/generated/res/processDebugGoogleServices/values/values.xml"
           if [ ! -f "$VALUES_XML" ]; then
@@ -171,7 +228,12 @@ jobs:
             exit 1
           fi
           cp "$APK_PATH" app/build/outputs/apk/debug/SyncVault.apk
-          echo "Verified Firebase resources (google_app_id, google_api_key, default_web_client_id) compiled into SyncVault.apk."
+          {
+            echo "### SyncVault APK Built & Verified"
+            echo "- Package: \`com.aistudio.syncvault.krmxvp\`"
+            echo "- Firebase resources (\`google_app_id\`, \`google_api_key\`, \`default_web_client_id\`): **Verified**"
+            echo "- Download artifact **SyncVault-APK** below and install on your Android phone."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Verified SyncVault APK
         uses: actions/upload-artifact@v6
